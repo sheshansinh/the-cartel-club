@@ -31,13 +31,14 @@ import {
 import { toast } from 'sonner'
 
 const STAFF_ROLES = [
+  'CO_FOUNDER',
+  'BUSINESS_OWNER',
   'MANAGER',
   'RECEPTIONIST',
   'CASHIER',
   'INVENTORY_MANAGER',
   'ACCOUNTANT',
   'SUPPORT_AGENT',
-  'BUSINESS_OWNER',
 ]
 
 export default function AdminEmployees() {

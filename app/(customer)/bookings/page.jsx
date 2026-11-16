@@ -18,7 +18,7 @@ import { toast } from 'sonner'
 import BookingModal from '@/components/booking-modal'
 
 const STATUS_STYLES = {
-  PENDING_PAYMENT: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+  PENDING_PAYMENT: 'bg-amber-400/20 text-amber-300 border-amber-400/40',
   CONFIRMED: 'bg-[#B6F36B]/20 text-[#B6F36B] border-[#B6F36B]/30',
   CHECKED_IN: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
   IN_PROGRESS: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
@@ -31,6 +31,7 @@ const STATUS_STYLES = {
 const FILTER_TABS = [
   { id: 'ALL', label: 'All Bookings' },
   { id: 'UPCOMING', label: 'Upcoming' },
+  { id: 'PENDING', label: 'Pending Approval' },
   { id: 'COMPLETED', label: 'Completed' },
   { id: 'CANCELLED', label: 'Cancelled / Expired' },
 ]
@@ -96,10 +97,9 @@ export default function CustomerBookingsPage() {
   const filteredBookings = bookings.filter((b) => {
     if (activeTab === 'ALL') return true
     if (activeTab === 'UPCOMING') {
-      return ['PENDING_PAYMENT', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'].includes(
-        b.status
-      )
+      return ['CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'].includes(b.status)
     }
+    if (activeTab === 'PENDING') return b.status === 'PENDING_PAYMENT'
     if (activeTab === 'COMPLETED') return b.status === 'COMPLETED'
     if (activeTab === 'CANCELLED') {
       return ['CANCELLED', 'EXPIRED', 'NO_SHOW'].includes(b.status)
@@ -188,17 +188,41 @@ export default function CustomerBookingsPage() {
                         <h3 className="text-lg font-bold text-[#F4F1E8]">
                           {b.table?.name || 'Table'} ({b.table?.type})
                         </h3>
-                        <Badge className={STATUS_STYLES[b.status] || ''}>
-                          {b.status.replace('_', ' ')}
+                        <Badge className={
+                          b.status === 'PENDING_PAYMENT'
+                            ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
+                            : STATUS_STYLES[b.status] || ''
+                        }>
+                          {b.status === 'PENDING_PAYMENT'
+                            ? 'Pending Approval'
+                            : b.status.replace('_', ' ')}
                         </Badge>
                         <Badge
                           variant="outline"
                           className="border-white/15 text-[#929B95] text-xs"
                         >
                           <CreditCard className="w-3 h-3 mr-1" />
-                          {b.paymentStatus}
+                          {b.status === 'PENDING_PAYMENT' ? 'Payment: PENDING' : b.paymentStatus}
                         </Badge>
                       </div>
+
+                      {b.status === 'PENDING_PAYMENT' && (
+                        <div className="p-2.5 rounded-lg bg-amber-400/10 border border-amber-400/25 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            ⏳ WhatsApp Payment Verification Pending. Your table is confirmed once verified by admin.
+                          </span>
+                          <a
+                            href={`https://wa.me/919876543210?text=${encodeURIComponent(
+                              `Hello The Cartel Club! Regarding my booking #${b.bookingRef.slice(-8).toUpperCase()} for ${b.table?.name}:`
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-0.5 rounded bg-emerald-500 text-black font-semibold text-xs hover:bg-emerald-400"
+                          >
+                            Chat on WhatsApp
+                          </a>
+                        </div>
+                      )}
 
                       <div className="flex flex-wrap items-center gap-6 text-sm text-[#929B95]">
                         <span className="flex items-center gap-1.5">

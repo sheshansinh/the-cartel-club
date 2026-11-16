@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -26,6 +26,8 @@ import {
   CheckCircle2,
   RefreshCw,
   User,
+  Users,
+  UserCheck,
   Sparkles,
   LogOut,
   Search,
@@ -34,6 +36,14 @@ import {
   Gift,
   Trophy,
   Edit2,
+  BookOpen,
+  FileText,
+  Check,
+  Phone,
+  AlertTriangle,
+  Volume2,
+  VolumeX,
+  Bell,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -57,6 +67,9 @@ function getCountdownTimer(sess, nowMs) {
       remainingSec: 0,
       totalSec: 0,
       isExpired: false,
+      isOvertime: false,
+      overtimeSec: 0,
+      overtimeFormatted: '+00:00',
       isLowTime: false,
       progressPct: 0,
       startTimeLabel: '--:--',
@@ -69,25 +82,79 @@ function getCountdownTimer(sess, nowMs) {
   const endMs = startMs + totalSec * 1000
   const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000))
 
+  const isExpired = elapsedSec >= totalSec
+  const overtimeSec = isExpired ? elapsedSec - totalSec : 0
+  const otMins = Math.floor(overtimeSec / 60)
+  const otSecs = overtimeSec % 60
+  const overtimeFormatted = `+${String(otMins).padStart(2, '0')}:${String(otSecs).padStart(2, '0')}`
+
   // Start at (totalSec - 1) so 1 hour (3600s) starts at 3599s = 59:59 min and goes to 00:00
   const remainingSec = Math.max(0, totalSec - 1 - elapsedSec)
   const mins = Math.floor(remainingSec / 60)
   const secs = remainingSec % 60
   const formatted = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-  const progressPct = Math.min(
-    100,
-    Math.max(0, (remainingSec / Math.max(1, totalSec - 1)) * 100)
-  )
+  const progressPct = isExpired
+    ? 0
+    : Math.min(
+        100,
+        Math.max(0, (remainingSec / Math.max(1, totalSec - 1)) * 100)
+      )
 
   return {
     formatted,
     remainingSec,
     totalSec,
-    isExpired: remainingSec <= 0,
-    isLowTime: remainingSec > 0 && remainingSec <= 300, // Last 5 minutes warning
+    isExpired,
+    isOvertime: isExpired,
+    overtimeSec,
+    overtimeFormatted,
+    isLowTime: !isExpired && remainingSec > 0 && remainingSec <= 300, // Last 5 minutes warning
     progressPct,
     startTimeLabel: formatClockTime(new Date(startMs)),
     endTimeLabel: formatClockTime(new Date(endMs)),
+  }
+}
+
+/**
+ * Synthesizes an emergency overtime siren sound using Web Audio API
+ */
+function playOvertimeSiren() {
+  if (typeof window === 'undefined') return
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext
+    if (!AudioContextClass) return
+    const ctx = new AudioContextClass()
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {})
+    }
+
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+
+    osc.type = 'sawtooth'
+
+    // Oscillating dual-tone emergency siren sound (740Hz -> 980Hz repeating pulses)
+    const cycleTime = 0.35
+    for (let i = 0; i < 4; i++) {
+      const t = now + i * cycleTime
+      osc.frequency.setValueAtTime(740, t)
+      osc.frequency.linearRampToValueAtTime(980, t + cycleTime * 0.5)
+      osc.frequency.linearRampToValueAtTime(740, t + cycleTime)
+    }
+
+    gain.gain.setValueAtTime(0.001, now)
+    gain.gain.exponentialRampToValueAtTime(0.35, now + 0.05)
+    gain.gain.setValueAtTime(0.35, now + 1.35)
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.45)
+
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+
+    osc.start(now)
+    osc.stop(now + 1.45)
+  } catch (e) {
+    console.error('Audio siren error:', e)
   }
 }
 
@@ -132,6 +199,37 @@ export default function AdminDashboard() {
   const [selectedTableId, setSelectedTableId] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const [mounted, setMounted] = useState(false)
+  const [dayStatus, setDayStatus] = useState({ isOpen: false, activeShift: null })
+
+  const fetchDayStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/day-status', { cache: 'no-store' })
+      if (res.ok) {
+        const json = await res.json()
+        setDayStatus(json)
+      }
+    } catch (err) {
+      console.error('Error fetching day status:', err)
+    }
+  }, [])
+
+  const handleQuickStartDay = async () => {
+    try {
+      const res = await fetch('/api/admin/day-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'START_DAY' }),
+      })
+      const result = await res.json()
+      if (!res.ok) throw new Error(result.error || 'Failed to start day')
+      toast.success('🌅 Club Day Started! Floor operations are now LIVE.')
+      fetchDayStatus()
+      fetchDashboard(true)
+    } catch (e) {
+      toast.error(e.message)
+    }
+  }
 
   // Walk-in start form inside Table modal
   const [walkInName, setWalkInName] = useState('')
@@ -139,6 +237,7 @@ export default function AdminDashboard() {
   const [walkInEmail, setWalkInEmail] = useState('')
   const [walkInDuration, setWalkInDuration] = useState('1')
   const [walkInPrice, setWalkInPrice] = useState('')
+  const [walkInPartnerStarting, setWalkInPartnerStarting] = useState('')
   const [walkInType, setWalkInType] = useState('WALK_IN') // 'WALK_IN' (Pending) | 'ONLINE_PAID' (Paid)
   const [applyFreeReward, setApplyFreeReward] = useState(true)
 
@@ -163,9 +262,115 @@ export default function AdminDashboard() {
   const [posSearch, setPosSearch] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('CASH')
 
+  // Unified Add Entry / Booking Modal state (One dialog for Past Notepad & Future Phone Call)
+  const [entryModalOpen, setEntryModalOpen] = useState(false)
+  const [entryMode, setEntryMode] = useState('FUTURE') // 'FUTURE' | 'PAST_SESSION' | 'POS_SALE'
+
+  // Past Entry (Offline Notepad) state
+  const [pastEntryModalOpen, setPastEntryModalOpen] = useState(false)
+  const [pastEntrySubmitting, setPastEntrySubmitting] = useState(false)
+  const [pastEntryType, setPastEntryType] = useState('TABLE_SESSION') // 'TABLE_SESSION' | 'POS_SALE'
+  const [pastEntryDate, setPastEntryDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [pastEntryTableId, setPastEntryTableId] = useState('')
+  const [pastEntryStartTime, setPastEntryStartTime] = useState('14:00')
+  const [pastEntryEndTime, setPastEntryEndTime] = useState('16:00')
+  const [pastEntryDuration, setPastEntryDuration] = useState('2')
+  const [pastEntryPlayerName, setPastEntryPlayerName] = useState('')
+  const [pastEntryPlayerPhone, setPastEntryPlayerPhone] = useState('')
+  const [pastEntryPlayerEmail, setPastEntryPlayerEmail] = useState('')
+  const [pastEntryCustomPrice, setPastEntryCustomPrice] = useState('')
+  const [pastEntryPaymentStatus, setPastEntryPaymentStatus] = useState('PAID')
+  const [pastEntryPaymentMethod, setPastEntryPaymentMethod] = useState('CASH')
+  const [pastEntryNotes, setPastEntryNotes] = useState('')
+  const [pastPartnerStarting, setPastPartnerStarting] = useState('')
+  const [futurePartnerStarting, setFuturePartnerStarting] = useState('')
+  const [employeesList, setEmployeesList] = useState([])
+  const [pastEntryPosItems, setPastEntryPosItems] = useState([]) // [{ productId, quantity, unitPrice, productName }]
+  const [pastSelectedPosProduct, setPastSelectedPosProduct] = useState('')
+  const [pastPosQty, setPastPosQty] = useState(1)
+  const [clientSearchFilter, setClientSearchFilter] = useState('')
+
+  // Future Booking (Phone Call / Advance) state
+  const [futureBookingModalOpen, setFutureBookingModalOpen] = useState(false)
+  const [futureBookingSubmitting, setFutureBookingSubmitting] = useState(false)
+  const [futureDate, setFutureDate] = useState(() => {
+    const tomorrow = new Date()
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    return tomorrow.toISOString().slice(0, 10)
+  })
+  const [futureTableId, setFutureTableId] = useState('')
+  const [futureStartTime, setFutureStartTime] = useState('18:00')
+  const [futureDuration, setFutureDuration] = useState('1')
+  const [futureCustomerName, setFutureCustomerName] = useState('')
+  const [futureCustomerPhone, setFutureCustomerPhone] = useState('')
+  const [futureCustomerEmail, setFutureCustomerEmail] = useState('')
+  const [futureCustomPrice, setFutureCustomPrice] = useState('')
+  const [futureAdvanceAmount, setFutureAdvanceAmount] = useState('0')
+  const [futurePaymentMethod, setFuturePaymentMethod] = useState('UPI')
+  const [futureNotes, setFutureNotes] = useState('')
+  const [futureScheduleBookings, setFutureScheduleBookings] = useState([])
+  const [loadingFutureSchedule, setLoadingFutureSchedule] = useState(false)
+
+  // Fetch all bookings on futureDate so the admin sees the table schedule in real-time
+  useEffect(() => {
+    if (!entryModalOpen || entryMode !== 'FUTURE' || !futureDate) return
+    let active = true
+    setLoadingFutureSchedule(true)
+    fetch(`/api/tables?date=${futureDate}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (!active) return
+        if (data.allDayBookings) {
+          setFutureScheduleBookings(data.allDayBookings)
+        }
+      })
+      .catch((e) => console.error('Error fetching table schedule:', e))
+      .finally(() => {
+        if (active) setLoadingFutureSchedule(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [entryModalOpen, entryMode, futureDate])
+
+  const openEntryModal = (mode = 'FUTURE') => {
+    setEntryMode(mode)
+    if (mode === 'POS_SALE') {
+      setPastEntryType('POS_SALE')
+    } else if (mode === 'PAST_SESSION') {
+      setPastEntryType('TABLE_SESSION')
+    }
+    if (tables.length > 0) {
+      if (!futureTableId) setFutureTableId(tables[0].id)
+      if (!pastEntryTableId) setPastEntryTableId(tables[0].id)
+    }
+    setEntryModalOpen(true)
+  }
+
+  const closeEntryModal = () => {
+    setEntryModalOpen(false)
+    setPastEntryModalOpen(false)
+    setFutureBookingModalOpen(false)
+    setFutureCustomerName('')
+    setFutureCustomerPhone('')
+    setFutureCustomerEmail('')
+    setFutureCustomPrice('')
+    setFutureAdvanceAmount('0')
+    setFutureNotes('')
+    setFuturePartnerStarting('')
+    setPastPartnerStarting('')
+    setPastEntryPosItems([])
+    setPastEntryCustomPrice('')
+    setPastEntryPlayerName('')
+    setPastEntryPlayerPhone('')
+    setPastEntryPlayerEmail('')
+    setPastEntryNotes('')
+  }
+
   const fetchDashboard = useCallback(async (silent = false) => {
     try {
       if (!silent) setLoading(true)
+      fetchDayStatus()
       const res = await fetch('/api/admin/dashboard')
       const json = await res.json()
       if (!res.ok) throw new Error(json.error || 'Failed to load dashboard')
@@ -176,10 +381,45 @@ export default function AdminDashboard() {
     } finally {
       if (!silent) setLoading(false)
     }
+  }, [fetchDayStatus])
+
+  const handleQuickApproveBooking = async (bookingId) => {
+    try {
+      const res = await fetch('/api/admin/bookings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId, status: 'CONFIRMED' }),
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error || 'Failed to approve booking')
+        return
+      }
+      toast.success('Booking approved! Table is now locked and payment confirmed.')
+      fetchDashboard(true)
+    } catch (err) {
+      toast.error('Failed to approve booking')
+    }
+  }
+
+  useEffect(() => {
+    setMounted(true)
   }, [])
 
   useEffect(() => {
     fetchDashboard()
+    fetch('/api/admin/employees')
+      .then((r) => r.json())
+      .then((d) => {
+        const list = Array.isArray(d) ? d : d.employees || []
+        const formatted = list.map((e) => ({
+          id: e.id,
+          name: e.user?.name || e.name || 'Staff',
+          role: e.user?.role || e.role || 'Staff',
+        }))
+        if (formatted.length > 0) setEmployeesList(formatted)
+      })
+      .catch(() => {})
     const timerInterval = setInterval(() => {
       setNowMs(Date.now())
     }, 1000)
@@ -192,13 +432,52 @@ export default function AdminDashboard() {
     }
   }, [fetchDashboard])
 
+  const [sirenMuted, setSirenMuted] = useState(false)
+  const lastAlertedTimesRef = useRef({})
+
+  // Real-time Overtime Monitor: Plays audio siren & fires toast alert when a pool session hits 00:00
+  useEffect(() => {
+    if (!data?.tables || data.tables.length === 0) return
+
+    const now = Date.now()
+    for (const table of data.tables) {
+      const sess = table.activeSession
+      if (sess && sess.status === 'ACTIVE') {
+        const timer = getCountdownTimer(sess, now)
+        if (timer.isExpired) {
+          const lastAlert = lastAlertedTimesRef.current[sess.id] || 0
+          // Trigger siren alert when first reaching 00:00, and re-alert every 60 seconds
+          if (now - lastAlert >= 60000) {
+            lastAlertedTimesRef.current[sess.id] = now
+            if (!sirenMuted) {
+              playOvertimeSiren()
+            }
+            toast.error(
+              `🚨 TIME'S UP on ${table.name}! (${sess.playerName}) — Overtime started!`,
+              {
+                duration: 7000,
+                action: {
+                  label: 'Manage Table',
+                  onClick: () => setSelectedTableId(table.id),
+                },
+              }
+            )
+          }
+        }
+      }
+    }
+  }, [nowMs, data?.tables, sirenMuted])
+
   const stats = data?.stats ?? {}
   const recent = data?.recentBookings ?? []
+  const recentPast = data?.recentPastSessions ?? []
   const tables = data?.tables ?? []
   const products = data?.products ?? []
   const categories = data?.categories ?? []
   const savedClients = data?.savedClients ?? []
   const loyaltyRules = data?.loyaltyRules ?? []
+  const allEmployees =
+    employeesList.length > 0 ? employeesList : data?.employees ?? []
 
   const selectedTable = tables.find((t) => t.id === selectedTableId) || null
   const activeSession = selectedTable?.activeSession || null
@@ -280,6 +559,264 @@ export default function AdminDashboard() {
     }
   }
 
+  // Past Entry calculations & helpers
+  const handleStartTimeChange = (newStart) => {
+    setPastEntryStartTime(newStart)
+    const [sh, sm] = String(newStart || '14:00').split(':').map(Number)
+    const dur = parseFloat(pastEntryDuration) || 1
+    const totalMins = (sh || 0) * 60 + (sm || 0) + Math.round(dur * 60)
+    const endH = Math.floor(totalMins / 60) % 24
+    const endM = totalMins % 60
+    setPastEntryEndTime(`${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`)
+  }
+
+  const handleEndTimeChange = (newEnd) => {
+    setPastEntryEndTime(newEnd)
+    const [sh, sm] = String(pastEntryStartTime || '14:00').split(':').map(Number)
+    const [eh, em] = String(newEnd || '15:00').split(':').map(Number)
+    let startMins = (sh || 0) * 60 + (sm || 0)
+    let endMins = (eh || 0) * 60 + (em || 0)
+    if (endMins <= startMins) endMins += 1440
+    const diffHours = Number(((endMins - startMins) / 60).toFixed(1))
+    setPastEntryDuration(String(diffHours))
+  }
+
+  const handleDurationSelect = (durHours) => {
+    setPastEntryDuration(String(durHours))
+    const [sh, sm] = String(pastEntryStartTime || '14:00').split(':').map(Number)
+    const totalMins = (sh || 0) * 60 + (sm || 0) + Math.round(Number(durHours) * 60)
+    const endH = Math.floor(totalMins / 60) % 24
+    const endM = totalMins % 60
+    setPastEntryEndTime(`${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`)
+  }
+
+  const handleSelectPastSavedClient = (client) => {
+    if (!client) return
+    setPastEntryPlayerName(client.name || '')
+    setPastEntryPlayerPhone(client.phone || '')
+    setPastEntryPlayerEmail(client.email || '')
+  }
+
+  const handleAddPastPosItem = () => {
+    if (!pastSelectedPosProduct) return
+    const prod = products.find((p) => p.id === pastSelectedPosProduct)
+    if (!prod) return
+    const qty = Math.max(1, Number(pastPosQty || 1))
+    setPastEntryPosItems((prev) => {
+      const existingIdx = prev.findIndex((i) => i.productId === prod.id)
+      if (existingIdx >= 0) {
+        const copy = [...prev]
+        copy[existingIdx].quantity += qty
+        return copy
+      }
+      return [
+        ...prev,
+        {
+          productId: prod.id,
+          productName: prod.name,
+          quantity: qty,
+          unitPrice: Number(prod.sellingPrice),
+        },
+      ]
+    })
+    setPastSelectedPosProduct('')
+    setPastPosQty(1)
+  }
+
+  const handleRemovePastPosItem = (idx) => {
+    setPastEntryPosItems((prev) => prev.filter((_, i) => i !== idx))
+  }
+
+  const selectedPastTable = tables.find((t) => t.id === pastEntryTableId) || tables[0] || null
+  const pastTableHourlyRate = Number(selectedPastTable?.hourlyRate || 200)
+  const pastCalculatedTableCharge = Number(
+    ((parseFloat(pastEntryDuration) || 1) * pastTableHourlyRate).toFixed(2)
+  )
+  const pastEffectiveTableAmount =
+    pastEntryCustomPrice !== '' && !Number.isNaN(Number(pastEntryCustomPrice))
+      ? Number(pastEntryCustomPrice)
+      : pastCalculatedTableCharge
+
+  const pastPosSubtotal = pastEntryPosItems.reduce(
+    (acc, it) => acc + Number(it.unitPrice || 0) * Number(it.quantity || 1),
+    0
+  )
+  const pastGrandTotal =
+    (pastEntryType === 'TABLE_SESSION' ? pastEffectiveTableAmount : 0) + pastPosSubtotal
+
+  const handleSavePastEntry = async () => {
+    const targetTableId = pastEntryTableId || tables[0]?.id
+    if (pastEntryType === 'TABLE_SESSION' && !targetTableId) {
+      toast.error('Please select a table')
+      return
+    }
+    if (pastEntryType === 'POS_SALE' && pastEntryPosItems.length === 0) {
+      toast.error('Please add at least one product for the POS sale')
+      return
+    }
+
+    try {
+      setPastEntrySubmitting(true)
+      const res = await fetch('/api/admin/dashboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'ADD_PAST_ENTRY',
+          entryType: pastEntryType,
+          tableId: targetTableId,
+          date: pastEntryDate,
+          startTime: pastEntryStartTime,
+          endTime: pastEntryEndTime,
+          durationHours: parseFloat(pastEntryDuration) || 1,
+          tablePrice: pastEntryCustomPrice !== '' ? Number(pastEntryCustomPrice) : null,
+          playerName: pastEntryPlayerName,
+          playerPhone: pastEntryPlayerPhone,
+          playerEmail: pastEntryPlayerEmail,
+          paymentStatus: pastEntryPaymentStatus,
+          paymentMethod: pastEntryPaymentMethod,
+          posItems: pastEntryPosItems.map((item) => ({
+            productId: item.productId,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+          })),
+          partnerStartedBy: pastPartnerStarting,
+          notes: pastEntryNotes,
+        }),
+      })
+
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Failed to save past entry')
+
+      toast.success(
+        pastEntryType === 'TABLE_SESSION'
+          ? `Past table session saved successfully! (₹${pastGrandTotal})`
+          : `Past counter POS sale of ₹${pastGrandTotal} saved successfully!`
+      )
+
+      closeEntryModal()
+
+      fetchDashboard()
+    } catch (err) {
+      toast.error(err.message || 'Error saving past entry')
+    } finally {
+      setPastEntrySubmitting(false)
+    }
+  }
+
+  // Future Phone Booking calculations & helpers
+  const targetFutureTableId = futureTableId || tables[0]?.id || ''
+  const selectedFutureTable = tables.find((t) => t.id === targetFutureTableId) || tables[0] || null
+  const futureHourlyRate = Number(selectedFutureTable?.hourlyRate || 200)
+  const futureCalculatedTotal = Number(
+    ((parseFloat(futureDuration) || 1) * futureHourlyRate).toFixed(2)
+  )
+  const futureFinalTotal =
+    futureCustomPrice !== '' && !Number.isNaN(Number(futureCustomPrice))
+      ? Number(futureCustomPrice)
+      : futureCalculatedTotal
+
+  // Filter schedule for the selected table on this day
+  const currentTableFutureBookings = futureScheduleBookings.filter(
+    (b) => b.tableId === targetFutureTableId
+  )
+
+  // Check if current chosen time slot conflicts with any existing booking
+  const selectedFutureConflict = (() => {
+    if (!futureStartTime || !futureDuration) return null
+    const [sh, sm] = futureStartTime.split(':').map(Number)
+    const durHours = parseFloat(futureDuration) || 1
+    const endTotalMins = (sh || 0) * 60 + (sm || 0) + Math.round(durHours * 60)
+    const endH = Math.floor(endTotalMins / 60) % 24
+    const endM = endTotalMins % 60
+
+    const overlaps = (bStart, bEnd) => {
+      const [bsh, bsm] = bStart.split(':').map(Number)
+      const [beh, bem] = bEnd.split(':').map(Number)
+      const sA = (bsh || 0) * 60 + (bsm || 0)
+      let eA = (beh || 0) * 60 + (bem || 0)
+      if (eA <= sA) eA += 1440
+      const sB = (sh || 0) * 60 + (sm || 0)
+      let eB = (endH || 0) * 60 + (endM || 0)
+      if (eB <= sB) eB += 1440
+      return sA < eB && eA > sB
+    }
+
+    return (
+      currentTableFutureBookings.find((b) => overlaps(b.startTime, b.endTime)) || null
+    )
+  })()
+
+  const handleSelectFutureSavedClient = (client) => {
+    if (!client) return
+    setFutureCustomerName(client.name || '')
+    setFutureCustomerPhone(client.phone || '')
+    setFutureCustomerEmail(client.email || '')
+  }
+
+  const handleSaveFutureBooking = async () => {
+    const targetTableId = futureTableId || tables[0]?.id
+    if (!targetTableId) {
+      toast.error('Please select a table')
+      return
+    }
+    if (!futureCustomerName.trim() || !futureCustomerPhone.trim()) {
+      toast.error('Customer Name and Phone Number are required for phone reservations')
+      return
+    }
+
+    if (selectedFutureConflict) {
+      toast.error(
+        `Conflict: ${selectedFutureTable?.name} is already booked from ${selectedFutureConflict.startTime} to ${selectedFutureConflict.endTime} by ${selectedFutureConflict.customerName}`
+      )
+      return
+    }
+
+    try {
+      setFutureBookingSubmitting(true)
+      const res = await fetch('/api/admin/dashboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'CREATE_FUTURE_BOOKING',
+          tableId: targetTableId,
+          date: futureDate,
+          startTime: futureStartTime,
+          durationHours: parseFloat(futureDuration) || 1,
+          totalAmount: futureCustomPrice !== '' ? Number(futureCustomPrice) : null,
+          advanceAmount: parseFloat(futureAdvanceAmount) || 0,
+          customerName: futureCustomerName,
+          phone: futureCustomerPhone,
+          email: futureCustomerEmail,
+          paymentMethod: futurePaymentMethod,
+          partnerStartedBy: futurePartnerStarting,
+          notes: futureNotes,
+        }),
+      })
+
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Failed to create booking')
+
+      toast.success(
+        `Phone reservation confirmed for ${futureCustomerName} on ${new Date(futureDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} at ${futureStartTime}!`
+      )
+
+      closeEntryModal()
+
+      fetchDashboard()
+
+      fetch(`/api/tables?date=${futureDate}`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (d.allDayBookings) setFutureScheduleBookings(d.allDayBookings)
+        })
+        .catch(() => {})
+    } catch (err) {
+      toast.error(err.message || 'Error creating phone booking')
+    } finally {
+      setFutureBookingSubmitting(false)
+    }
+  }
+
   const handleDurationChange = (newDurStr, tableObj = selectedTable) => {
     setWalkInDuration(newDurStr)
     const numDur = Number(newDurStr)
@@ -305,6 +842,7 @@ export default function AdminDashboard() {
     setWalkInName('')
     setWalkInPhone('')
     setWalkInEmail('')
+    setWalkInPartnerStarting('')
     const tiers = Array.isArray(table?.pricingTiers) ? table.pricingTiers : []
     const defaultTier =
       tiers.find((t) => Number(t.durationHours) === 1) || tiers[0]
@@ -436,6 +974,10 @@ export default function AdminDashboard() {
 
   const handleStartWalkInOrOnline = async (bookingId = null) => {
     if (!selectedTable) return
+    if (!dayStatus.isOpen) {
+      toast.error('⚠️ Club Day is currently closed (Read-Only Mode). Please start the day first to start live sessions.')
+      return
+    }
     if (!bookingId && !walkInName.trim()) {
       toast.error('Please enter player name (e.g. Sheshan)')
       return
@@ -462,6 +1004,7 @@ export default function AdminDashboard() {
           customTablePrice: parsedCustomPrice,
           redeemRewardHours: redeemableHoursNow,
           isPrepaid: walkInType === 'ONLINE_PAID',
+          partnerStartedBy: walkInPartnerStarting || null,
         }),
       })
       const json = await res.json()
@@ -680,28 +1223,116 @@ export default function AdminDashboard() {
   return (
     <div className="space-y-8">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold font-space-grotesk text-[#F4F1E8]">
-            Live Floor &amp; Club Dashboard
-          </h1>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-3xl font-bold font-space-grotesk text-[#F4F1E8]">
+              Live Floor &amp; Club Dashboard
+            </h1>
+            {/* Live Clock Badge */}
+            {mounted && (
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#111615] border border-[#B6F36B]/30 shadow-sm shadow-[#B6F36B]/10">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#B6F36B] opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-[#B6F36B]"></span>
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#B6F36B]">
+                  LIVE
+                </span>
+                <span className="font-mono text-xs font-semibold text-[#F4F1E8]">
+                  {new Date(nowMs).toLocaleTimeString('en-IN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hour12: true,
+                  })}
+                </span>
+              </div>
+            )}
+          </div>
           <p className="text-[#929B95] mt-1">
             Click any table to view the active player, manage their POS tab, or mark dues paid
           </p>
         </div>
-        <Button
-          variant="outline"
-          onClick={() => fetchDashboard()}
-          className="border-white/15 text-[#F4F1E8] hover:bg-white/10"
-        >
-          <RefreshCw className="w-4 h-4 mr-2" />
-          Refresh Floor
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Prominent Live Digital Clock Widget */}
+          {mounted && (
+            <div className="hidden sm:flex items-center gap-3 px-3.5 py-1.5 rounded-xl bg-[#080A0A] border border-white/10 shadow-inner">
+              <div className="w-8 h-8 rounded-lg bg-[#B6F36B]/10 border border-[#B6F36B]/20 flex items-center justify-center">
+                <Clock className="w-4 h-4 text-[#B6F36B]" />
+              </div>
+              <div className="text-right">
+                <div className="font-mono text-base font-bold text-[#F4F1E8] tracking-wider leading-none">
+                  {new Date(nowMs).toLocaleTimeString('en-IN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                    hour12: true,
+                  })}
+                </div>
+                <div className="text-[10px] font-medium text-[#929B95] mt-0.5">
+                  {new Date(nowMs).toLocaleDateString('en-IN', {
+                    weekday: 'short',
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+          <Button
+            onClick={() => openEntryModal('FUTURE')}
+            className="bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-black font-semibold shadow-lg shadow-[#B6F36B]/20"
+          >
+            <Plus className="w-4 h-4 mr-1.5" />
+            + Add Booking / Entry
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => fetchDashboard()}
+            className="border-white/15 text-[#F4F1E8] hover:bg-white/10"
+          >
+            <RefreshCw className="w-4 h-4 mr-2" />
+            Refresh Floor
+          </Button>
+        </div>
       </div>
 
       {error && (
         <div className="bg-red-500/10 border border-red-500/30 rounded-lg p-4 text-red-400 text-sm">
           Failed to load dashboard data: {error}
+        </div>
+      )}
+
+      {/* Read-Only Mode Banner if Club Day is Closed */}
+      {!dayStatus.isOpen && mounted && (
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-lg shadow-amber-500/5">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center shrink-0">
+              <AlertTriangle className="w-5 h-5 text-amber-400" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-amber-400 uppercase tracking-wider font-mono">
+                  Club Day is Closed — Read-Only Mode
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-semibold border border-amber-500/30">
+                  FLOOR LOCKED
+                </span>
+              </div>
+              <p className="text-xs text-[#929B95] mt-0.5">
+                Table sessions, timers, and counter POS sales are in read-only mode until you start today’s operations.
+              </p>
+            </div>
+          </div>
+          <Button
+            onClick={handleQuickStartDay}
+            className="bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-black font-semibold text-xs px-4 py-2 shrink-0 shadow-lg shadow-[#B6F36B]/20"
+          >
+            <Play className="w-3.5 h-3.5 mr-1.5 fill-black" />
+            Start Day Operations Now
+          </Button>
         </div>
       )}
 
@@ -714,17 +1345,79 @@ export default function AdminDashboard() {
               Live Club Tables ({tables.length})
             </h2>
           </div>
-          <div className="flex items-center gap-4 text-xs text-[#929B95]">
+          <div className="flex items-center gap-3 text-xs text-[#929B95] flex-wrap">
+            <button
+              type="button"
+              onClick={() => {
+                if (sirenMuted) {
+                  setSirenMuted(false)
+                  playOvertimeSiren()
+                  toast.success('Overtime siren sound enabled')
+                } else {
+                  setSirenMuted(true)
+                  toast.info('Overtime siren sound muted')
+                }
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all ${
+                sirenMuted
+                  ? 'bg-white/5 border-white/10 text-[#929B95] hover:text-white'
+                  : 'bg-red-500/15 border-red-500/30 text-red-300 hover:bg-red-500/25'
+              }`}
+              title={sirenMuted ? 'Click to enable siren sound alert' : 'Click to mute siren alert'}
+            >
+              {sirenMuted ? (
+                <>
+                  <VolumeX className="w-3.5 h-3.5 text-[#929B95]" />
+                  Siren: Muted
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3.5 h-3.5 text-red-400 animate-pulse" />
+                  Siren Alert: ON
+                </>
+              )}
+            </button>
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-[#B6F36B]" />
-              Available to Play ({tables.filter((t) => !t.activeSession).length})
+              Available ({tables.filter((t) => !t.activeSession).length})
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
-              Playing Now ({tables.filter((t) => Boolean(t.activeSession)).length})
+              Playing ({tables.filter((t) => Boolean(t.activeSession)).length})
             </span>
           </div>
         </div>
+
+        {/* Global Overtime Banner across Floor */}
+        {tables.some((t) => t.activeSession && getCountdownTimer(t.activeSession, nowMs).isExpired) && (
+          <div className="p-3.5 rounded-xl bg-red-500/15 border border-red-500/40 shadow-lg shadow-red-500/15 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-pulse">
+            <div className="flex items-center gap-2.5 text-red-200">
+              <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 animate-bounce" />
+              <div>
+                <span className="font-bold text-white text-sm">
+                  🚨 Siren Notification: Table Session Overtime!
+                </span>
+                <p className="text-xs text-red-300">
+                  {tables
+                    .filter((t) => t.activeSession && getCountdownTimer(t.activeSession, nowMs).isExpired)
+                    .map((t) => `${t.name} (${t.activeSession?.playerName})`)
+                    .join(', ')}{' '}
+                  has reached 00:00 and overtime is active.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                size="sm"
+                onClick={() => playOvertimeSiren()}
+                className="bg-red-500 hover:bg-red-600 text-white text-xs h-7 px-2.5 font-bold"
+              >
+                <Volume2 className="w-3.5 h-3.5 mr-1" />
+                Play Siren
+              </Button>
+            </div>
+          </div>
+        )}
 
         {loading ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -746,9 +1439,11 @@ export default function AdminDashboard() {
                 <div
                   key={table.id}
                   onClick={() => openTableModal(table)}
-                  className={`group cursor-pointer rounded-2xl border p-5 transition-all duration-200 flex flex-col justify-between min-h-[245px] ${
+                  className={`group cursor-pointer rounded-2xl border p-5 transition-all duration-300 flex flex-col justify-between min-h-[245px] ${
                     isPlaying
-                      ? 'bg-gradient-to-br from-[#161D1B] to-[#0D1211] border-[#D6B36A]/50 hover:border-[#D6B36A] shadow-lg shadow-black/40'
+                      ? timer?.isExpired
+                        ? 'bg-gradient-to-br from-[#2a0e0e] via-[#1a0909] to-[#0D1211] border-red-500 shadow-xl shadow-red-500/25 ring-2 ring-red-500/50'
+                        : 'bg-gradient-to-br from-[#161D1B] to-[#0D1211] border-[#D6B36A]/50 hover:border-[#D6B36A] shadow-lg shadow-black/40'
                       : 'bg-[#111615] border-white/10 hover:border-[#B6F36B]/60 hover:bg-[#141B19]'
                   }`}
                 >
@@ -770,7 +1465,7 @@ export default function AdminDashboard() {
                             sess.status === 'PAUSED'
                               ? 'bg-yellow-500/20 text-yellow-300 border-yellow-500/30'
                               : timer?.isExpired
-                              ? 'bg-red-500/20 text-red-300 border-red-500/30'
+                              ? 'bg-red-500 text-white border-red-400 shadow-md shadow-red-500/40 animate-pulse font-extrabold'
                               : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                           }`}
                         >
@@ -779,14 +1474,14 @@ export default function AdminDashboard() {
                               sess.status === 'PAUSED'
                                 ? 'bg-yellow-400'
                                 : timer?.isExpired
-                                ? 'bg-red-400 animate-ping'
+                                ? 'bg-white animate-ping'
                                 : 'bg-amber-400 animate-ping'
                             }`}
                           />
                           {sess.status === 'PAUSED'
                             ? 'PAUSED'
                             : timer?.isExpired
-                            ? 'TIME UP (00:00)'
+                            ? `TIME'S UP! (${timer.overtimeFormatted})`
                             : 'PLAYING'}
                         </span>
                       ) : (
@@ -831,19 +1526,28 @@ export default function AdminDashboard() {
                         <div className="p-2.5 rounded-lg bg-[#111615] border border-white/10 space-y-1.5">
                           <div className="flex items-center justify-between">
                             <span className="text-[11px] text-[#929B95] flex items-center gap-1">
-                              <Clock className="w-3.5 h-3.5 text-[#B6F36B]" />
-                              Time Remaining:
+                              {timer?.isExpired ? (
+                                <>
+                                  <AlertTriangle className="w-3.5 h-3.5 text-red-400 animate-bounce" />
+                                  <strong className="text-red-300">Overtime Elapsed:</strong>
+                                </>
+                              ) : (
+                                <>
+                                  <Clock className="w-3.5 h-3.5 text-[#B6F36B]" />
+                                  Time Remaining:
+                                </>
+                              )}
                             </span>
                             <span
                               className={`font-mono text-base font-bold tracking-wider ${
                                 timer?.isExpired
-                                  ? 'text-red-400'
+                                  ? 'text-red-400 font-extrabold'
                                   : timer?.isLowTime
                                   ? 'text-amber-400'
                                   : 'text-[#B6F36B]'
                               }`}
                             >
-                              {timer?.formatted} min
+                              {timer?.isExpired ? timer.overtimeFormatted : `${timer?.formatted} min`}
                             </span>
                           </div>
 
@@ -877,6 +1581,19 @@ export default function AdminDashboard() {
                               style={{ width: `${timer?.progressPct ?? 0}%` }}
                             />
                           </div>
+
+                          {/* Overtime Alert Badge under progress bar */}
+                          {timer?.isExpired && (
+                            <div className="p-2 rounded bg-red-500/20 border border-red-500/30 flex items-center justify-between text-xs text-red-300 font-medium">
+                              <span className="flex items-center gap-1.5 font-bold">
+                                <Bell className="w-3.5 h-3.5 text-red-400 shrink-0 animate-bounce" />
+                                00:00 Reached &bull; Siren Alert Fired
+                              </span>
+                              <span className="text-[11px] text-white underline cursor-pointer hover:text-[#B6F36B]">
+                                Manage Table &rarr;
+                              </span>
+                            </div>
+                          )}
 
                           {/* Quick Inline Live Session Controls on the Pool Table Card */}
                           <div className="flex items-center justify-between pt-1 gap-1.5">
@@ -984,6 +1701,14 @@ export default function AdminDashboard() {
                         <p className="text-xs text-[#929B95] mt-0.5">
                           ₹{table.hourlyRate}/hr &bull; Click to start Walk-in or Online Booking
                         </p>
+                        {table.readyBookings && table.readyBookings.length > 0 && (
+                          <div className="mt-2.5 px-2.5 py-1 rounded-md bg-[#B6F36B]/15 border border-[#B6F36B]/30 text-[11px] text-[#B6F36B] font-semibold flex items-center gap-1.5">
+                            <Clock className="w-3 h-3 text-[#B6F36B]" />
+                            <span>
+                              Next: {table.readyBookings[0].startTime} ({table.readyBookings[0].customerName})
+                            </span>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1016,8 +1741,8 @@ export default function AdminDashboard() {
                         <span className="text-[#929B95]">
                           Rate: <strong className="text-[#F4F1E8]">₹{table.hourlyRate}/hr</strong>
                         </span>
-                        <span className="text-[#B6F36B] font-semibold group-hover:underline">
-                          Start Session + POS →
+                        <span className={`font-semibold group-hover:underline ${dayStatus.isOpen ? 'text-[#B6F36B]' : 'text-amber-400'}`}>
+                          {dayStatus.isOpen ? 'Start Session + POS →' : 'Day Closed (Read-Only) →'}
                         </span>
                       </>
                     )}
@@ -1331,11 +2056,19 @@ export default function AdminDashboard() {
 
       {/* Recent Bookings */}
       <Card className="bg-[#111615] border-white/10">
-        <CardHeader>
+        <CardHeader className="flex flex-row items-center justify-between pb-3">
           <CardTitle className="text-[#F4F1E8] text-base flex items-center gap-2">
             <Calendar className="w-4 h-4 text-[#B6F36B]" />
-            Recent Online Bookings
+            Recent Online &amp; Phone Bookings
           </CardTitle>
+          <Button
+            size="sm"
+            onClick={() => openEntryModal('FUTURE')}
+            className="bg-[#B6F36B]/20 text-[#B6F36B] hover:bg-[#B6F36B]/30 text-xs h-8 border border-[#B6F36B]/30"
+          >
+            <Phone className="w-3.5 h-3.5 mr-1" />
+            + Phone Call Booking
+          </Button>
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -1354,29 +2087,133 @@ export default function AdminDashboard() {
                   className="flex items-center justify-between p-3 bg-[#080A0A] rounded-lg border border-white/5"
                 >
                   <div>
-                    <p className="font-medium text-[#F4F1E8] text-sm">
-                      {b.customerName}
+                    <p className="font-medium text-[#F4F1E8] text-sm flex items-center gap-2">
+                      <span>{b.customerName}</span>
+                      {b.phone && (
+                        <span className="text-[#929B95] text-xs font-mono font-normal">
+                          📞 {b.phone}
+                        </span>
+                      )}
+                      {b.notes?.includes('Phone Call Booking') && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#B6F36B]/15 text-[#B6F36B] border border-[#B6F36B]/30">
+                          Phone Call
+                        </span>
+                      )}
                     </p>
                     <p className="text-xs text-[#929B95]">
-                      {b.table?.name} &bull; {b.startTime} —{' '}
+                      {b.table?.name} &bull; {b.startTime} to {b.endTime} &bull;{' '}
                       {new Date(b.bookingDate).toLocaleDateString('en-IN', {
                         day: '2-digit',
                         month: 'short',
                       })}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2">
                     <span className="text-[#F4F1E8] text-sm font-medium">
                       ₹{Number(b.totalAmount ?? 0).toLocaleString('en-IN')}
                     </span>
                     <span
                       className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                        STATUS_COLORS[b.status] ?? 'bg-gray-500/20 text-gray-400'
+                        b.status === 'PENDING_PAYMENT'
+                          ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                          : STATUS_COLORS[b.status] ?? 'bg-gray-500/20 text-gray-400'
                       }`}
                     >
-                      {b.status.replace(/_/g, ' ')}
+                      {b.status === 'PENDING_PAYMENT' ? 'Pending Approval' : b.status.replace(/_/g, ' ')}
+                    </span>
+                    {b.status === 'PENDING_PAYMENT' && (
+                      <Button
+                        size="sm"
+                        onClick={() => handleQuickApproveBooking(b.id)}
+                        className="h-7 px-2.5 bg-emerald-500 hover:bg-emerald-600 text-black text-xs font-semibold"
+                        title="Approve booking after WhatsApp payment verification"
+                      >
+                        <Check className="w-3.5 h-3.5 mr-1" />
+                        Approve
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Recent Completed & Offline Notepad Entries */}
+      <Card className="bg-[#111615] border-white/10">
+        <CardHeader className="flex flex-row items-center justify-between pb-3">
+          <CardTitle className="text-[#F4F1E8] text-base flex items-center gap-2">
+            <Clock className="w-4 h-4 text-amber-400" />
+            Recent Completed &amp; Offline Notepad Entries
+          </CardTitle>
+          <Button
+            size="sm"
+            onClick={() => openEntryModal('PAST_SESSION')}
+            className="bg-amber-400/20 text-amber-300 hover:bg-amber-400/30 text-xs h-8 border border-amber-400/30"
+          >
+            <Plus className="w-3.5 h-3.5 mr-1" />
+            + Past Entry
+          </Button>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <div className="space-y-3">
+              {[...Array(3)].map((_, i) => (
+                <div key={i} className="h-14 bg-white/5 rounded-lg animate-pulse" />
+              ))}
+            </div>
+          ) : recentPast.length === 0 ? (
+            <div className="text-center py-6 text-sm text-[#929B95]">
+              <p>No offline notepad entries logged yet.</p>
+              <p className="text-xs text-[#929B95]/70 mt-1">
+                Whenever your partner writes sessions on a paper notepad, click &quot;+ Past Entry (Offline Notepad)&quot; above to log them anytime!
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {recentPast.map((s) => (
+                <div
+                  key={s.id}
+                  className="p-3 bg-[#080A0A] rounded-lg border border-white/5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-medium text-[#F4F1E8] text-sm flex items-center gap-2">
+                      <span>{s.playerName}</span>
+                      {s.notes?.includes('Offline Notepad') && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-400/15 text-amber-300 border border-amber-400/30">
+                          Offline Notepad
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-[#B6F36B] font-semibold text-sm">
+                      ₹{s.finalAmount.toLocaleString('en-IN')}
                     </span>
                   </div>
+                  <div className="flex items-center justify-between text-xs text-[#929B95]">
+                    <span>
+                      {s.tableName} &bull; {s.durationHours}h played &bull;{' '}
+                      {new Date(s.startTime).toLocaleDateString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
+                      , {formatClockTime(new Date(s.startTime))}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded text-[10px] font-medium ${
+                        s.paymentStatus === 'PAID'
+                          ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                          : 'bg-red-500/15 text-red-400 border border-red-500/30'
+                      }`}
+                    >
+                      {s.paymentStatus} ({s.paymentMethod || 'CASH'})
+                    </span>
+                  </div>
+                  {s.notes && (
+                    <p className="text-[11px] text-[#929B95]/80 truncate pt-0.5">
+                      {s.notes}
+                    </p>
+                  )}
                 </div>
               ))}
             </div>
@@ -1797,6 +2634,32 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
+                {/* Partner Starting (Staff / Partner who handles this player) */}
+                <div>
+                  <label className="text-xs text-[#929B95] mb-1 flex items-center justify-between">
+                    <span className="flex items-center gap-1.5 font-medium text-[#F4F1E8]">
+                      <UserCheck className="w-3.5 h-3.5 text-[#B6F36B]" />
+                      Partner Starting *
+                    </span>
+                    <span className="text-[10px] text-[#B6F36B]">Select Partner / Staff</span>
+                  </label>
+                  <select
+                    value={walkInPartnerStarting}
+                    onChange={(e) => setWalkInPartnerStarting(e.target.value)}
+                    className="w-full h-10 rounded-md bg-[#111615] border border-white/20 px-3 text-xs text-[#F4F1E8] focus:outline-none focus:ring-1 focus:ring-[#B6F36B]"
+                  >
+                    <option value="">-- Select Partner Starting (Staff / Partner) --</option>
+                    {allEmployees.map((emp) => (
+                      <option key={emp.id || emp.name} value={emp.name}>
+                        {emp.name} ({emp.role || 'Staff'})
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-[10px] text-[#929B95] mt-1">
+                    Select which partner or staff member handles this player for Turnover &amp; History records.
+                  </p>
+                </div>
+
                 {/* Automatic Loyalty Reward Unlocked Banner when Client Hits Milestone Limit */}
                 {matchedClientByPhone && availableRewardHours > 0 && (
                   <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#B6F36B]/20 via-[#B6F36B]/10 to-[#111615] border border-[#B6F36B]/50 flex items-center justify-between gap-3">
@@ -1899,12 +2762,25 @@ export default function AdminDashboard() {
                         </div>
                       </div>
 
+                      {!dayStatus.isOpen && (
+                        <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 flex items-center gap-2">
+                          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+                          <span>Club Day is Closed (Read-Only Mode). Start the day first to begin live table play.</span>
+                        </div>
+                      )}
+
                       <Button
-                        disabled={submitting}
+                        disabled={submitting || !dayStatus.isOpen}
                         onClick={() => handleStartWalkInOrOnline(null)}
-                        className="w-full h-11 bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-bold"
+                        className={`w-full h-11 font-bold ${
+                          !dayStatus.isOpen
+                            ? 'bg-white/10 text-[#929B95] cursor-not-allowed hover:bg-white/10'
+                            : 'bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90'
+                        }`}
                       >
-                        {submitting
+                        {!dayStatus.isOpen
+                          ? 'Club Day Closed (Read-Only Mode)'
+                          : submitting
                           ? 'Starting Table...'
                           : redeemableHoursNow > 0 && netFee === 0
                           ? `🎁 Start FREE Reward Table for ${
@@ -1953,12 +2829,37 @@ export default function AdminDashboard() {
                         <>
                           <div className="flex items-center gap-2 mt-1 flex-wrap">
                             <span className="text-xs text-[#929B95]">
-                              Booked {activeSession.durationHours}h &bull; Left:
+                              Booked {activeSession.durationHours}h &bull; {modalTimer.isExpired ? 'Overtime:' : 'Left:'}
                             </span>
-                            <span className="px-2 py-0.5 rounded bg-[#B6F36B]/15 text-[#B6F36B] font-mono text-xs font-bold">
-                              {modalTimer.formatted} min
+                            <span
+                              className={`px-2 py-0.5 rounded font-mono text-xs font-bold ${
+                                modalTimer.isExpired
+                                  ? 'bg-red-500 text-white animate-pulse'
+                                  : 'bg-[#B6F36B]/15 text-[#B6F36B]'
+                              }`}
+                            >
+                              {modalTimer.isExpired
+                                ? `TIME'S UP! (${modalTimer.overtimeFormatted})`
+                                : `${modalTimer.formatted} min`}
                             </span>
                           </div>
+                          {modalTimer.isExpired && (
+                            <div className="mt-2 p-2.5 rounded-lg bg-red-500/20 border border-red-500/40 flex items-center justify-between gap-2 text-xs text-red-200">
+                              <span className="flex items-center gap-1.5 font-bold text-red-300">
+                                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 animate-bounce" />
+                                00:00 Expired &bull; Siren Alert Fired
+                              </span>
+                              <Button
+                                size="sm"
+                                type="button"
+                                onClick={() => playOvertimeSiren()}
+                                className="h-6 px-2 text-[10px] bg-red-500 hover:bg-red-600 text-white font-bold"
+                              >
+                                <Volume2 className="w-3 h-3 mr-1" />
+                                Siren
+                              </Button>
+                            </div>
+                          )}
                           <div className="flex items-center gap-2 mt-1.5 text-[11px] bg-[#111615] border border-white/10 px-2.5 py-1 rounded-md w-fit">
                             <Clock className="w-3 h-3 text-[#B6F36B] shrink-0" />
                             <span className="text-[#929B95]">
@@ -2408,6 +3309,938 @@ export default function AdminDashboard() {
                 </div>
               </div>
             </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── UNIFIED ADD ENTRY / RESERVATION MODAL ── */}
+      <Dialog
+        open={entryModalOpen}
+        onOpenChange={(open) => {
+          if (!open) closeEntryModal()
+        }}
+      >
+        <DialogContent className="bg-[#111615] border-white/20 text-[#F4F1E8] max-w-2xl max-h-[92vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2.5 text-xl font-space-grotesk text-[#F4F1E8]">
+              <span
+                className={`p-2 rounded-lg border ${
+                  entryMode === 'FUTURE'
+                    ? 'bg-[#B6F36B]/15 text-[#B6F36B] border-[#B6F36B]/30'
+                    : 'bg-amber-400/15 text-amber-300 border-amber-400/30'
+                }`}
+              >
+                {entryMode === 'FUTURE' ? (
+                  <Phone className="w-5 h-5" />
+                ) : entryMode === 'POS_SALE' ? (
+                  <ShoppingCart className="w-5 h-5" />
+                ) : (
+                  <BookOpen className="w-5 h-5" />
+                )}
+              </span>
+              <div>
+                <span>
+                  {entryMode === 'FUTURE'
+                    ? 'New Future Booking (Phone Call)'
+                    : entryMode === 'POS_SALE'
+                    ? 'Record Counter POS / Snack Sale'
+                    : 'Add Past Table Session (Offline Notepad)'}
+                </span>
+                <p className="text-xs font-normal text-[#929B95] mt-0.5">
+                  {entryMode === 'FUTURE'
+                    ? 'Reserve a table for customers calling on phone or booking in advance'
+                    : entryMode === 'POS_SALE'
+                    ? 'Log offline cold drink & snack counter sales written in paper notepad'
+                    : 'Log completed sessions, offline payments, or hours from paper notepad'}
+                </p>
+              </div>
+            </DialogTitle>
+          </DialogHeader>
+
+          {/* Unified Mode Switcher Tabs */}
+          <div className="flex rounded-xl bg-[#080A0A] p-1.5 border border-white/10 gap-1.5">
+            <button
+              type="button"
+              onClick={() => setEntryMode('FUTURE')}
+              className={`flex-1 py-2 px-2.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                entryMode === 'FUTURE'
+                  ? 'bg-[#B6F36B] text-black shadow-md shadow-[#B6F36B]/20'
+                  : 'text-[#929B95] hover:text-[#F4F1E8] hover:bg-white/5'
+              }`}
+            >
+              <Phone className="w-3.5 h-3.5" />
+              <span>Future Booking (Phone Call)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEntryMode('PAST_SESSION')
+                setPastEntryType('TABLE_SESSION')
+              }}
+              className={`flex-1 py-2 px-2.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                entryMode === 'PAST_SESSION'
+                  ? 'bg-amber-400 text-black shadow-md shadow-amber-400/20'
+                  : 'text-[#929B95] hover:text-[#F4F1E8] hover:bg-white/5'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Past Table Session (Notepad)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEntryMode('POS_SALE')
+                setPastEntryType('POS_SALE')
+              }}
+              className={`flex-1 py-2 px-2.5 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-1.5 ${
+                entryMode === 'POS_SALE'
+                  ? 'bg-amber-400 text-black shadow-md shadow-amber-400/20'
+                  : 'text-[#929B95] hover:text-[#F4F1E8] hover:bg-white/5'
+              }`}
+            >
+              <ShoppingCart className="w-3.5 h-3.5" />
+              <span>Counter POS / Snacks</span>
+            </button>
+          </div>
+
+          {/* Mode 2 & 3: PAST ENTRY (TABLE SESSION OR POS SALE) */}
+          {entryMode !== 'FUTURE' && (
+            <div className="space-y-4 pt-1">
+            {/* Common: Date Picker */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-medium text-[#929B95] flex items-center gap-1.5 mb-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-amber-400" />
+                  Date of Session / Sale
+                </label>
+                <Input
+                  type="date"
+                  value={pastEntryDate}
+                  onChange={(e) => setPastEntryDate(e.target.value)}
+                  className="bg-[#080A0A] border-white/15 text-[#F4F1E8]"
+                />
+              </div>
+
+              {pastEntryType === 'TABLE_SESSION' && (
+                <div>
+                  <label className="text-xs font-medium text-[#929B95] flex items-center gap-1.5 mb-1.5">
+                    <Table2 className="w-3.5 h-3.5 text-[#B6F36B]" />
+                    Table Played On
+                  </label>
+                  <select
+                    value={pastEntryTableId || tables[0]?.id || ''}
+                    onChange={(e) => setPastEntryTableId(e.target.value)}
+                    className="w-full h-9 rounded-md bg-[#080A0A] border border-white/15 px-3 text-sm text-[#F4F1E8] focus:outline-none focus:ring-1 focus:ring-amber-400"
+                  >
+                    {tables.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} — ₹{t.hourlyRate}/hr
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* If TABLE_SESSION: Time Range & Duration */}
+            {pastEntryType === 'TABLE_SESSION' && (
+              <div className="p-3.5 rounded-lg bg-[#080A0A] border border-white/10 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[#F4F1E8] flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-amber-400" />
+                    Time Range &amp; Duration
+                  </span>
+                  <span className="text-xs text-amber-400 font-medium">
+                    {pastEntryDuration} hr{Number(pastEntryDuration) > 1 ? 's' : ''}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-[#929B95] block mb-1">Start Time</label>
+                    <Input
+                      type="time"
+                      value={pastEntryStartTime}
+                      onChange={(e) => handleStartTimeChange(e.target.value)}
+                      className="bg-[#111615] border-white/15 text-[#F4F1E8] text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[#929B95] block mb-1">End Time</label>
+                    <Input
+                      type="time"
+                      value={pastEntryEndTime}
+                      onChange={(e) => handleEndTimeChange(e.target.value)}
+                      className="bg-[#111615] border-white/15 text-[#F4F1E8] text-sm"
+                    />
+                  </div>
+                </div>
+
+                {/* Quick duration selector pills */}
+                <div>
+                  <span className="text-[10px] text-[#929B95] block mb-1">Quick Select Duration:</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[0.5, 1, 1.5, 2, 2.5, 3, 4].map((h) => {
+                      const isActive = Math.abs(Number(pastEntryDuration) - h) < 0.05
+                      return (
+                        <button
+                          key={h}
+                          type="button"
+                          onClick={() => handleDurationSelect(h)}
+                          className={`px-2.5 py-1 rounded text-xs transition-colors ${
+                            isActive
+                              ? 'bg-amber-400 text-black font-semibold'
+                              : 'bg-white/5 text-[#929B95] hover:bg-white/10 hover:text-[#F4F1E8]'
+                          }`}
+                        >
+                          {h === 0.5 ? '30 min' : `${h}h`}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Partner Starting (Handled By Employee / Partner) */}
+            <div className="p-3.5 rounded-lg bg-[#080A0A] border border-white/10 space-y-2">
+              <label className="text-xs font-semibold text-[#F4F1E8] flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-amber-400" />
+                  Partner Starting
+                </span>
+                <span className="text-[10px] text-[#929B95] font-normal">Active employees &amp; partners</span>
+              </label>
+              <select
+                value={pastPartnerStarting}
+                onChange={(e) => setPastPartnerStarting(e.target.value)}
+                className="w-full h-9 rounded-md bg-[#111615] border border-white/15 px-3 text-xs text-[#F4F1E8] focus:outline-none focus:ring-1 focus:ring-amber-400"
+              >
+                <option value="">-- Select Partner Starting (Staff / Partner) --</option>
+                {allEmployees.map((emp) => (
+                  <option key={emp.id || emp.name} value={emp.name}>
+                    {emp.name} ({emp.role || 'Staff'})
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] text-[#929B95]">
+                Select which partner or staff member started/recorded this offline note session
+              </p>
+            </div>
+
+            {/* Player Info (Name & Phone) */}
+            <div className="p-3.5 rounded-lg bg-[#080A0A] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-[#F4F1E8] flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-[#B6F36B]" />
+                  Player / Customer Info (Optional)
+                </span>
+                <span className="text-[10px] text-[#929B95]">Auto-credits loyalty playing hours</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Player Name</label>
+                  <Input
+                    placeholder="e.g. Ramesh Patel"
+                    value={pastEntryPlayerName}
+                    onChange={(e) => setPastEntryPlayerName(e.target.value)}
+                    className="bg-[#111615] border-white/15 text-[#F4F1E8] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Phone Number</label>
+                  <Input
+                    placeholder="e.g. 9876543210"
+                    value={pastEntryPlayerPhone}
+                    onChange={(e) => setPastEntryPlayerPhone(e.target.value)}
+                    className="bg-[#111615] border-white/15 text-[#F4F1E8] text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* Quick Saved Clients Suggestions */}
+              {savedClients.length > 0 && (
+                <div>
+                  <span className="text-[10px] text-[#929B95] block mb-1">
+                    Or select from regular club clients:
+                  </span>
+                  <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                    {savedClients.slice(0, 8).map((client) => (
+                      <button
+                        key={client.id}
+                        type="button"
+                        onClick={() => handleSelectPastSavedClient(client)}
+                        className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
+                          pastEntryPlayerName === client.name
+                            ? 'bg-[#B6F36B] text-black font-semibold'
+                            : 'bg-white/5 text-[#929B95] hover:bg-white/10 hover:text-[#F4F1E8]'
+                        }`}
+                      >
+                        {client.name} {client.phone ? `(${client.phone.slice(-4)})` : ''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Pricing & Settlement */}
+            {pastEntryType === 'TABLE_SESSION' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-lg bg-[#080A0A] border border-white/10">
+                <div>
+                  <label className="text-xs font-medium text-[#929B95] block mb-1">
+                    Table Charge (₹)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      type="number"
+                      placeholder={`Calculated: ₹${pastCalculatedTableCharge}`}
+                      value={pastEntryCustomPrice}
+                      onChange={(e) => setPastEntryCustomPrice(e.target.value)}
+                      className="bg-[#111615] border-white/15 text-[#F4F1E8] text-sm"
+                    />
+                  </div>
+                  <p className="text-[10px] text-[#929B95] mt-1">
+                    Auto-calc: {pastEntryDuration}h &times; ₹{pastTableHourlyRate} = ₹{pastCalculatedTableCharge}. Type to override.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-xs font-medium text-[#929B95] block mb-1">
+                    Payment Method
+                  </label>
+                  <select
+                    value={pastEntryPaymentMethod}
+                    onChange={(e) => setPastEntryPaymentMethod(e.target.value)}
+                    className="w-full h-9 rounded-md bg-[#111615] border border-white/15 px-3 text-sm text-[#F4F1E8] focus:outline-none focus:ring-1 focus:ring-amber-400"
+                  >
+                    <option value="CASH">CASH (Notepad default)</option>
+                    <option value="UPI">UPI / GPay / PhonePe</option>
+                    <option value="CARD">Credit / Debit Card</option>
+                    <option value="NET_BANKING">Net Banking</option>
+                    <option value="WALLET">Wallet</option>
+                  </select>
+                </div>
+
+                <div className="sm:col-span-2 flex items-center justify-between pt-1">
+                  <span className="text-xs text-[#929B95]">Payment Status:</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPastEntryPaymentStatus('PAID')}
+                      className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                        pastEntryPaymentStatus === 'PAID'
+                          ? 'bg-emerald-500 text-black'
+                          : 'bg-white/5 text-[#929B95] hover:bg-white/10'
+                      }`}
+                    >
+                      PAID (Settled)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPastEntryPaymentStatus('UNPAID')}
+                      className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                        pastEntryPaymentStatus === 'UNPAID'
+                          ? 'bg-amber-400 text-black'
+                          : 'bg-white/5 text-[#929B95] hover:bg-white/10'
+                      }`}
+                    >
+                      UNPAID (Pending Tab)
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Optional POS Snacks & Cold Drinks */}
+            <div className="p-3.5 rounded-lg bg-[#080A0A] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-[#F4F1E8] flex items-center gap-1.5">
+                  <ShoppingCart className="w-3.5 h-3.5 text-amber-400" />
+                  {pastEntryType === 'TABLE_SESSION' ? 'Add Snacks / Drinks from Notepad (Optional)' : 'Items Sold at Counter'}
+                </span>
+                {pastPosSubtotal > 0 && (
+                  <span className="text-xs font-bold text-amber-400">
+                    POS Subtotal: ₹{pastPosSubtotal}
+                  </span>
+                )}
+              </div>
+
+              {/* Add item row */}
+              <div className="flex items-center gap-2">
+                <select
+                  value={pastSelectedPosProduct}
+                  onChange={(e) => setPastSelectedPosProduct(e.target.value)}
+                  className="flex-1 h-9 rounded-md bg-[#111615] border border-white/15 px-3 text-xs text-[#F4F1E8] focus:outline-none focus:ring-1 focus:ring-amber-400"
+                >
+                  <option value="">-- Choose Cold Drink / Snack --</option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} (₹{p.sellingPrice})
+                    </option>
+                  ))}
+                </select>
+
+                <div className="flex items-center gap-1 w-20">
+                  <Input
+                    type="number"
+                    min="1"
+                    value={pastPosQty}
+                    onChange={(e) => setPastPosQty(Math.max(1, parseInt(e.target.value) || 1))}
+                    className="h-9 bg-[#111615] border-white/15 text-center text-xs text-[#F4F1E8]"
+                  />
+                </div>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleAddPastPosItem}
+                  disabled={!pastSelectedPosProduct}
+                  className="bg-amber-400 hover:bg-amber-300 text-black text-xs font-semibold h-9 px-3"
+                >
+                  <Plus className="w-3.5 h-3.5 mr-1" />
+                  Add
+                </Button>
+              </div>
+
+              {/* Added items list */}
+              {pastEntryPosItems.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  {pastEntryPosItems.map((item, idx) => (
+                    <div
+                      key={item.productId}
+                      className="flex items-center justify-between p-2 rounded bg-[#111615] text-xs border border-white/5"
+                    >
+                      <span className="text-[#F4F1E8]">
+                        {item.productName} &times; {item.quantity}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <span className="text-amber-300 font-semibold">
+                          ₹{item.unitPrice * item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePastPosItem(idx)}
+                          className="text-red-400 hover:text-red-300"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* If POS_SALE: Payment details */}
+            {pastEntryType === 'POS_SALE' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-lg bg-[#080A0A] border border-white/10">
+                <div>
+                  <label className="text-xs font-medium text-[#929B95] block mb-1">
+                    Payment Method
+                  </label>
+                  <select
+                    value={pastEntryPaymentMethod}
+                    onChange={(e) => setPastEntryPaymentMethod(e.target.value)}
+                    className="w-full h-9 rounded-md bg-[#111615] border border-white/15 px-3 text-sm text-[#F4F1E8]"
+                  >
+                    <option value="CASH">CASH (Notepad default)</option>
+                    <option value="UPI">UPI / GPay / PhonePe</option>
+                    <option value="CARD">Credit / Debit Card</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-[#929B95] block mb-1">
+                    Payment Status
+                  </label>
+                  <div className="flex items-center gap-2 h-9">
+                    <button
+                      type="button"
+                      onClick={() => setPastEntryPaymentStatus('PAID')}
+                      className={`flex-1 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                        pastEntryPaymentStatus === 'PAID'
+                          ? 'bg-emerald-500 text-black'
+                          : 'bg-white/5 text-[#929B95]'
+                      }`}
+                    >
+                      PAID
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPastEntryPaymentStatus('UNPAID')}
+                      className={`flex-1 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                        pastEntryPaymentStatus === 'UNPAID'
+                          ? 'bg-amber-400 text-black'
+                          : 'bg-white/5 text-[#929B95]'
+                      }`}
+                    >
+                      UNPAID
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Offline Notepad Shift Notes */}
+            <div>
+              <label className="text-xs font-medium text-[#929B95] block mb-1">
+                Partner / Shift Notes (From paper notepad)
+              </label>
+              <Input
+                placeholder="e.g. Afternoon shift - ₹400 cash collected by partner"
+                value={pastEntryNotes}
+                onChange={(e) => setPastEntryNotes(e.target.value)}
+                className="bg-[#080A0A] border-white/15 text-[#F4F1E8] text-sm"
+              />
+            </div>
+
+            {/* Bottom Summary & Submit */}
+            <div className="p-3 rounded-lg bg-[#080A0A] border border-amber-400/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-xs text-[#929B95] block">Total Amount to Record</span>
+                <span className="text-xl font-bold font-space-grotesk text-amber-400">
+                  ₹{pastGrandTotal.toLocaleString('en-IN')}
+                </span>
+                {pastEntryType === 'TABLE_SESSION' && pastPosSubtotal > 0 && (
+                  <span className="text-[11px] text-[#929B95] block">
+                    (Table ₹{pastEffectiveTableAmount} + Snacks ₹{pastPosSubtotal})
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={closeEntryModal}
+                  className="border-white/15 text-[#929B95] hover:bg-white/10"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleSavePastEntry}
+                  disabled={pastEntrySubmitting}
+                  className="bg-amber-400 hover:bg-amber-300 text-black font-semibold shadow-lg shadow-amber-400/20"
+                >
+                  {pastEntrySubmitting ? (
+                    'Saving Entry...'
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4 mr-1.5" />
+                      Save Past Entry
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
+          )}
+
+          {/* Mode 1: FUTURE BOOKING (PHONE CALL) */}
+          {entryMode === 'FUTURE' && (
+            <div className="space-y-4 pt-1">
+            {/* Row 1: Date & Table */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-medium text-[#929B95] flex items-center gap-1.5 mb-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#B6F36B]" />
+                  Booking Date
+                </label>
+                <Input
+                  type="date"
+                  min={new Date().toISOString().slice(0, 10)}
+                  value={futureDate}
+                  onChange={(e) => setFutureDate(e.target.value)}
+                  className="bg-[#080A0A] border-white/15 text-[#F4F1E8]"
+                />
+                <div className="flex gap-1.5 mt-1.5">
+                  {['Today', 'Tomorrow', 'Day After'].map((label, idx) => {
+                    const d = new Date()
+                    d.setDate(d.getDate() + idx)
+                    const iso = d.toISOString().slice(0, 10)
+                    const isActive = futureDate === iso
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => setFutureDate(iso)}
+                        className={`px-2 py-0.5 rounded text-[10px] transition-colors ${
+                          isActive
+                            ? 'bg-[#B6F36B] text-black font-semibold'
+                            : 'bg-white/5 text-[#929B95] hover:bg-white/10'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-[#929B95] flex items-center gap-1.5 mb-1.5">
+                  <Table2 className="w-3.5 h-3.5 text-[#B6F36B]" />
+                  Table to Reserve
+                </label>
+                <select
+                  value={futureTableId || tables[0]?.id || ''}
+                  onChange={(e) => setFutureTableId(e.target.value)}
+                  className="w-full h-9 rounded-md bg-[#080A0A] border border-white/15 px-3 text-sm text-[#F4F1E8] focus:outline-none focus:ring-1 focus:ring-[#B6F36B]"
+                >
+                  {tables.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} — ₹{t.hourlyRate}/hr
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-[#929B95] mt-1.5">
+                  Locks this table so online bookings cannot take the same slot
+                </p>
+              </div>
+            </div>
+
+            {/* Live Table Schedule on Selected Date */}
+            <div className="p-3 rounded-lg bg-[#080A0A] border border-white/10 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#F4F1E8] flex items-center gap-1.5">
+                  <Calendar className="w-3.5 h-3.5 text-[#B6F36B]" />
+                  Schedule on {new Date(futureDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} for {selectedFutureTable?.name}:
+                </span>
+                {loadingFutureSchedule ? (
+                  <span className="text-[10px] text-[#929B95] animate-pulse">Checking schedule...</span>
+                ) : (
+                  <span className="text-[10px] text-[#929B95]">
+                    {currentTableFutureBookings.length} booking{currentTableFutureBookings.length === 1 ? '' : 's'} today
+                  </span>
+                )}
+              </div>
+
+              {currentTableFutureBookings.length === 0 ? (
+                <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/20 text-xs text-emerald-400 flex items-center gap-1.5">
+                  <Check className="w-3.5 h-3.5 shrink-0" />
+                  <span>All time slots are open on this table for this day.</span>
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                  {currentTableFutureBookings.map((b) => (
+                    <div
+                      key={b.id}
+                      className="p-2 rounded bg-red-500/10 border border-red-500/25 flex items-center justify-between text-xs"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-red-400">{b.startTime} – {b.endTime}</span>
+                        <span className="text-[#F4F1E8] font-medium">👤 {b.customerName}</span>
+                        {b.phone && <span className="text-[#929B95] font-mono text-[11px]">({b.phone})</span>}
+                      </div>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-red-500/20 text-red-300">
+                        Booked
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Row 2: Time Slot & Duration */}
+            <div className="p-3.5 rounded-lg bg-[#080A0A] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-[#F4F1E8] flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#B6F36B]" />
+                  Start Time &amp; Duration
+                </span>
+                <span className="text-xs text-[#B6F36B] font-medium">
+                  {futureDuration} hr{Number(futureDuration) > 1 ? 's' : ''} slot
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Start Time</label>
+                  <Input
+                    type="time"
+                    value={futureStartTime}
+                    onChange={(e) => setFutureStartTime(e.target.value)}
+                    className="bg-[#111615] border-white/15 text-[#F4F1E8] text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Select Duration</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[0.5, 1, 1.5, 2, 2.5, 3, 4].map((h) => {
+                      const isActive = Math.abs(Number(futureDuration) - h) < 0.05
+                      return (
+                        <button
+                          key={h}
+                          type="button"
+                          onClick={() => setFutureDuration(String(h))}
+                          className={`px-2.5 py-1.5 rounded text-xs transition-colors ${
+                            isActive
+                              ? 'bg-[#B6F36B] text-black font-semibold'
+                              : 'bg-white/5 text-[#929B95] hover:bg-white/10 hover:text-[#F4F1E8]'
+                          }`}
+                        >
+                          {h === 0.5 ? '30 min' : `${h}h`}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Slot Conflict Banner if overlapping */}
+            {selectedFutureConflict && (
+              <div className="p-3.5 rounded-lg bg-red-500/15 border border-red-500/40 text-xs text-red-300 space-y-1.5 animate-pulse">
+                <div className="font-bold text-red-400 flex items-center gap-1.5 text-sm">
+                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                  Table Slot Conflict Detected!
+                </div>
+                <p className="text-xs text-[#F4F1E8]">
+                  <strong className="text-white">{selectedFutureTable?.name}</strong> is ALREADY booked on{' '}
+                  <strong>{new Date(futureDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</strong> from{' '}
+                  <span className="text-amber-300 font-mono font-bold">{selectedFutureConflict.startTime} to {selectedFutureConflict.endTime}</span>.
+                </p>
+                <div className="flex items-center gap-2 pt-1 text-[11px]">
+                  <span className="text-[#929B95]">Reserved Person:</span>
+                  <span className="text-white font-semibold">👤 {selectedFutureConflict.customerName}</span>
+                  {selectedFutureConflict.phone && (
+                    <span className="font-mono text-[#B6F36B]">📞 {selectedFutureConflict.phone}</span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Partner Starting (Handled By Employee / Partner) */}
+            <div className="p-3.5 rounded-lg bg-[#080A0A] border border-white/10 space-y-2">
+              <label className="text-xs font-semibold text-[#F4F1E8] flex items-center justify-between">
+                <span className="flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-[#B6F36B]" />
+                  Partner Starting
+                </span>
+                <span className="text-[10px] text-[#929B95] font-normal">Active employees &amp; partners</span>
+              </label>
+              <select
+                value={futurePartnerStarting}
+                onChange={(e) => setFuturePartnerStarting(e.target.value)}
+                className="w-full h-9 rounded-md bg-[#111615] border border-white/15 px-3 text-xs text-[#F4F1E8] focus:outline-none focus:ring-1 focus:ring-[#B6F36B]"
+              >
+                <option value="">-- Select Partner Starting (Staff / Partner) --</option>
+                {allEmployees.map((emp) => (
+                  <option key={emp.id || emp.name} value={emp.name}>
+                    {emp.name} ({emp.role || 'Staff'})
+                  </option>
+                ))}
+              </select>
+              <p className="text-[10px] text-[#929B95]">
+                Select which partner or staff member is taking this advance phone booking
+              </p>
+            </div>
+
+            {/* Row 3: Caller Customer Info */}
+            <div className="p-3.5 rounded-lg bg-[#080A0A] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-[#F4F1E8] flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-[#B6F36B]" />
+                  Caller Details (Customer Info)
+                </span>
+                <span className="text-[10px] text-[#929B95]">Auto-links loyalty profile</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">
+                    Caller Name <span className="text-red-400">*</span>
+                  </label>
+                  <Input
+                    placeholder="e.g. Vikram Singh"
+                    value={futureCustomerName}
+                    onChange={(e) => setFutureCustomerName(e.target.value)}
+                    className="bg-[#111615] border-white/15 text-[#F4F1E8] text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">
+                    Phone Number <span className="text-red-400">*</span>
+                  </label>
+                  <Input
+                    placeholder="e.g. 9876543210"
+                    value={futureCustomerPhone}
+                    onChange={(e) => setFutureCustomerPhone(e.target.value)}
+                    className="bg-[#111615] border-white/15 text-[#F4F1E8] text-sm"
+                  />
+                </div>
+              </div>
+
+              {savedClients.length > 0 && (
+                <div>
+                  <span className="text-[10px] text-[#929B95] block mb-1">
+                    Regular caller? Click to auto-fill:
+                  </span>
+                  <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                    {savedClients.slice(0, 8).map((client) => (
+                      <button
+                        key={client.id}
+                        type="button"
+                        onClick={() => handleSelectFutureSavedClient(client)}
+                        className={`px-2 py-0.5 rounded text-[11px] transition-colors ${
+                          futureCustomerName === client.name
+                            ? 'bg-[#B6F36B] text-black font-semibold'
+                            : 'bg-white/5 text-[#929B95] hover:bg-white/10 hover:text-[#F4F1E8]'
+                        }`}
+                      >
+                        {client.name} {client.phone ? `(${client.phone.slice(-4)})` : ''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Row 4: Total & Advance Payment */}
+            <div className="p-3.5 rounded-lg bg-[#080A0A] border border-white/10 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-[#F4F1E8] flex items-center gap-1.5">
+                  <CreditCard className="w-3.5 h-3.5 text-[#B6F36B]" />
+                  Total Price &amp; Advance Payment
+                </span>
+                <span className="text-xs font-bold text-[#B6F36B]">
+                  Estimated: ₹{futureCalculatedTotal}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">
+                    Booking Total Price (₹)
+                  </label>
+                  <Input
+                    type="number"
+                    placeholder={`Calculated: ₹${futureCalculatedTotal}`}
+                    value={futureCustomPrice}
+                    onChange={(e) => setFutureCustomPrice(e.target.value)}
+                    className="bg-[#111615] border-white/15 text-[#F4F1E8] text-sm"
+                  />
+                  <p className="text-[10px] text-[#929B95] mt-1">
+                    Leave blank to use standard rate (₹{futureHourlyRate}/hr)
+                  </p>
+                </div>
+
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">
+                    Advance Payment Received (₹)
+                  </label>
+                  <Input
+                    type="number"
+                    value={futureAdvanceAmount}
+                    onChange={(e) => setFutureAdvanceAmount(e.target.value)}
+                    className="bg-[#111615] border-white/15 text-[#F4F1E8] text-sm"
+                  />
+                  <div className="flex gap-1.5 mt-1.5">
+                    {[
+                      { label: '₹0 (Pay at club)', val: '0' },
+                      { label: '₹100', val: '100' },
+                      { label: '₹200', val: '200' },
+                      { label: `Full (₹${futureFinalTotal})`, val: String(futureFinalTotal) },
+                    ].map((opt) => (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => setFutureAdvanceAmount(opt.val)}
+                        className={`px-2 py-0.5 rounded text-[10px] transition-colors ${
+                          futureAdvanceAmount === opt.val
+                            ? 'bg-[#B6F36B] text-black font-semibold'
+                            : 'bg-white/5 text-[#929B95] hover:bg-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {Number(futureAdvanceAmount) > 0 && (
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">
+                    Advance Payment Mode
+                  </label>
+                  <select
+                    value={futurePaymentMethod}
+                    onChange={(e) => setFuturePaymentMethod(e.target.value)}
+                    className="w-full h-8 rounded-md bg-[#111615] border border-white/15 px-3 text-xs text-[#F4F1E8]"
+                  >
+                    <option value="UPI">UPI / GPay / PhonePe</option>
+                    <option value="CASH">CASH</option>
+                    <option value="CARD">Credit / Debit Card</option>
+                  </select>
+                </div>
+              )}
+            </div>
+
+            {/* Row 5: Notes */}
+            <div>
+              <label className="text-xs font-medium text-[#929B95] block mb-1">
+                Call / Special Request Notes
+              </label>
+              <Input
+                placeholder="e.g. Phone booking via Aman — VIP cues requested, will arrive 5 mins early"
+                value={futureNotes}
+                onChange={(e) => setFutureNotes(e.target.value)}
+                className="bg-[#080A0A] border-white/15 text-[#F4F1E8] text-sm"
+              />
+            </div>
+
+            {/* Bottom Summary & Actions */}
+            <div className="p-3 rounded-lg bg-[#080A0A] border border-[#B6F36B]/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-xs text-[#929B95] block">Reservation Summary</span>
+                <span className="text-base font-bold font-space-grotesk text-[#B6F36B]">
+                  {selectedFutureTable?.name} &bull; {futureDuration}h on {new Date(futureDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })} at {futureStartTime}
+                </span>
+                <span className="text-xs text-[#929B95] block">
+                  Total: ₹{futureFinalTotal} {Number(futureAdvanceAmount) > 0 ? `(Advance: ₹${futureAdvanceAmount})` : '(Pay on arrival)'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={closeEntryModal}
+                  className="border-white/15 text-[#929B95] hover:bg-white/10"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  onClick={handleSaveFutureBooking}
+                  disabled={futureBookingSubmitting || Boolean(selectedFutureConflict)}
+                  className={`font-semibold shadow-lg ${
+                    selectedFutureConflict
+                      ? 'bg-red-500/25 text-red-300 border border-red-500/40 cursor-not-allowed hover:bg-red-500/25'
+                      : 'bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-black shadow-[#B6F36B]/20'
+                  }`}
+                >
+                  {futureBookingSubmitting ? (
+                    'Confirming...'
+                  ) : selectedFutureConflict ? (
+                    <>
+                      <AlertTriangle className="w-4 h-4 mr-1.5 text-red-400" />
+                      Slot Already Booked
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4 mr-1.5" />
+                      Confirm Future Reservation
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
           )}
         </DialogContent>
       </Dialog>

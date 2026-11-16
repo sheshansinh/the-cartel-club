@@ -5,13 +5,15 @@ import { useSearchParams } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { CheckCircle, Calendar, Clock, Printer, LayoutDashboard, Home } from 'lucide-react'
+import { CheckCircle, Calendar, Clock, Printer, LayoutDashboard, Home, MessageSquare, PhoneCall } from 'lucide-react'
 import Link from 'next/link'
 
 export default function PaymentSuccess() {
   const searchParams = useSearchParams()
   const [bookingDetails, setBookingDetails] = useState(null)
   const [loading, setLoading] = useState(true)
+
+  const isPendingParam = searchParams.get('pending') === 'true'
 
   useEffect(() => {
     const bookingId = searchParams.get('bookingId')
@@ -38,6 +40,7 @@ export default function PaymentSuccess() {
           setBookingDetails({
             bookingId: booking.id,
             bookingRef: booking.bookingRef.slice(-8).toUpperCase(),
+            status: booking.status,
             amount: Number(booking.totalAmount).toFixed(0),
             date: new Date(booking.bookingDate).toLocaleDateString('en-IN', {
               day: 'numeric',
@@ -69,6 +72,8 @@ export default function PaymentSuccess() {
     )
   }
 
+  const isPending = isPendingParam || bookingDetails?.status === 'PENDING_PAYMENT'
+
   return (
     <div className="min-h-screen bg-[#080A0A] flex items-center justify-center py-20 px-4">
       <motion.div
@@ -77,78 +82,107 @@ export default function PaymentSuccess() {
         transition={{ duration: 0.5 }}
         className="w-full max-w-2xl"
       >
-        <Card className="bg-[#111615] border border-[#B6F36B]/30 shadow-2xl">
+        <Card className={`bg-[#111615] border shadow-2xl ${
+          isPending ? 'border-amber-400/40' : 'border-[#B6F36B]/30'
+        }`}>
           <CardContent className="p-8">
-            {/* Success Icon */}
+            {/* Status Icon */}
             <motion.div
               initial={{ scale: 0 }}
               animate={{ scale: 1 }}
               transition={{ delay: 0.2, type: 'spring', stiffness: 200 }}
-              className="flex justify-center mb-8"
+              className="flex justify-center mb-6"
             >
-              <div className="w-24 h-24 rounded-full bg-[#B6F36B]/20 flex items-center justify-center">
-                <CheckCircle className="w-16 h-16 text-[#B6F36B]" />
-              </div>
+              {isPending ? (
+                <div className="w-20 h-20 rounded-full bg-amber-400/20 border border-amber-400/30 flex items-center justify-center">
+                  <Clock className="w-10 h-10 text-amber-400" />
+                </div>
+              ) : (
+                <div className="w-20 h-20 rounded-full bg-[#B6F36B]/20 border border-[#B6F36B]/30 flex items-center justify-center">
+                  <CheckCircle className="w-10 h-10 text-[#B6F36B]" />
+                </div>
+              )}
             </motion.div>
 
-            {/* Success Message */}
+            {/* Title & Status Message */}
             <div className="text-center mb-8">
+              <span className={`inline-block px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider mb-2.5 ${
+                isPending
+                  ? 'bg-amber-400/15 text-amber-400 border border-amber-400/30'
+                  : 'bg-[#B6F36B]/15 text-[#B6F36B] border border-[#B6F36B]/30'
+              }`}>
+                {isPending ? '⏳ Status: Pending Admin Approval' : '✓ Status: Confirmed'}
+              </span>
               <h1 className="text-3xl font-bold font-space-grotesk text-[#F4F1E8] mb-2">
-                Booking Confirmed!
+                {isPending ? 'Booking Request Submitted!' : 'Booking Confirmed!'}
               </h1>
-              <p className="text-[#929B95]">
-                Your payment was verified and your table is reserved.
+              <p className="text-sm text-[#929B95] max-w-md mx-auto">
+                {isPending
+                  ? 'Your reservation request was sent to The Cartel Club via WhatsApp. Please complete payment or send your payment confirmation on WhatsApp. Your table will be confirmed upon admin verification.'
+                  : 'Your payment was verified and your table is officially reserved.'}
               </p>
             </div>
 
             {/* Booking Details */}
-            <div className="bg-[#080A0A] rounded-lg p-6 mb-6 space-y-4">
-              <div className="flex justify-between items-center pb-4 border-b border-white/10">
-                <span className="text-[#929B95]">Booking Reference</span>
-                <span className="text-[#F4F1E8] font-mono">
+            <div className="bg-[#080A0A] rounded-xl p-5 mb-6 space-y-3.5 border border-white/5">
+              <div className="flex justify-between items-center pb-3 border-b border-white/10">
+                <span className="text-xs text-[#929B95]">Booking Reference</span>
+                <span className="text-sm text-[#F4F1E8] font-mono font-bold">
                   #{bookingDetails?.bookingRef || bookingDetails?.bookingId}
                 </span>
               </div>
 
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center text-sm">
                 <span className="text-[#929B95] flex items-center gap-2">
-                  <Calendar className="w-4 h-4" />
+                  <Calendar className="w-4 h-4 text-[#B6F36B]" />
                   Date
                 </span>
-                <span className="text-[#F4F1E8]">{bookingDetails?.date}</span>
+                <span className="text-[#F4F1E8] font-medium">{bookingDetails?.date}</span>
               </div>
 
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center text-sm">
                 <span className="text-[#929B95] flex items-center gap-2">
-                  <Clock className="w-4 h-4" />
+                  <Clock className="w-4 h-4 text-[#B6F36B]" />
                   Time Slot
                 </span>
-                <span className="text-[#F4F1E8]">{bookingDetails?.time}</span>
+                <span className="text-[#F4F1E8] font-medium">{bookingDetails?.time}</span>
               </div>
 
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center text-sm">
                 <span className="text-[#929B95]">Duration</span>
                 <span className="text-[#F4F1E8]">{bookingDetails?.duration}</span>
               </div>
 
-              <div className="flex justify-between items-center">
+              <div className="flex justify-between items-center text-sm">
                 <span className="text-[#929B95]">Table</span>
-                <span className="text-[#F4F1E8]">{bookingDetails?.table}</span>
+                <span className="text-[#F4F1E8] font-semibold">{bookingDetails?.table}</span>
               </div>
 
-              <div className="flex justify-between items-center pt-4 border-t border-white/10">
-                <span className="text-[#929B95]">Amount Paid</span>
-                <span className="text-[#B6F36B] font-bold text-xl">
+              <div className="flex justify-between items-center pt-3 border-t border-white/10">
+                <span className="text-sm font-medium text-[#929B95]">
+                  {isPending ? 'Amount to Pay' : 'Amount Paid'}
+                </span>
+                <span className={`font-bold text-xl ${isPending ? 'text-amber-400' : 'text-[#B6F36B]'}`}>
                   ₹{bookingDetails?.amount}
                 </span>
               </div>
             </div>
 
-            {/* Important Notice */}
-            <div className="bg-[#D6B36A]/10 border border-[#D6B36A]/30 rounded-lg p-4 mb-6">
-              <p className="text-sm text-[#929B95]">
-                <span className="text-[#D6B36A] font-semibold">Important:</span> Please arrive 10 minutes before your booking time. You can view or manage your reservation anytime in your Member Portal.
-              </p>
+            {/* Notice */}
+            <div className={`rounded-xl p-4 mb-6 border text-xs ${
+              isPending
+                ? 'bg-amber-400/10 border-amber-400/30 text-amber-200'
+                : 'bg-[#D6B36A]/10 border-[#D6B36A]/30 text-[#929B95]'
+            }`}>
+              {isPending ? (
+                <p>
+                  <strong className="text-amber-300">Next Step:</strong> Complete payment via WhatsApp Pay / UPI. When the admin verifies and approves your booking, your table slot is officially locked.
+                </p>
+              ) : (
+                <p>
+                  <strong className="text-[#D6B36A]">Important:</strong> Please arrive 10 minutes before your reserved time slot.
+                </p>
+              )}
             </div>
 
             {/* Action Buttons */}
@@ -157,30 +191,22 @@ export default function PaymentSuccess() {
                 href={
                   bookingDetails?.bookingId
                     ? `/bookings/${bookingDetails.bookingId}`
-                    : '/dashboard'
+                    : '/bookings'
                 }
                 className="flex-1"
               >
-                <Button className="w-full bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-semibold">
+                <Button className="w-full bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-semibold h-11">
                   <LayoutDashboard className="w-4 h-4 mr-2" />
-                  View in Member Portal
+                  View in My Bookings
                 </Button>
               </Link>
-              <Button
-                variant="outline"
-                onClick={() => window.print()}
-                className="flex-1 border-[#B6F36B]/50 text-[#F4F1E8] hover:bg-[#B6F36B]/10"
-              >
-                <Printer className="w-4 h-4 mr-2" />
-                Print Receipt
-              </Button>
-              <Link href="/">
+              <Link href="/dashboard" className="flex-1">
                 <Button
-                  variant="ghost"
-                  className="w-full text-[#929B95] hover:text-[#F4F1E8]"
+                  variant="outline"
+                  className="w-full border-white/20 text-[#F4F1E8] hover:bg-white/10 h-11"
                 >
-                  <Home className="w-4 h-4 mr-1.5" />
-                  Home
+                  <Home className="w-4 h-4 mr-2" />
+                  Customer Dashboard
                 </Button>
               </Link>
             </div>

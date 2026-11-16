@@ -216,7 +216,7 @@ function CustomerLoginContent() {
                 </div>
                 <div className="flex items-center gap-3 text-xs text-[#929B95]">
                   <ShieldCheck className="w-4 h-4 text-[#B6F36B] shrink-0" />
-                  <span>Secure payments powered by Razorpay</span>
+                  <span>Instant WhatsApp Pay, UPI & Card payments</span>
                 </div>
               </div>
 

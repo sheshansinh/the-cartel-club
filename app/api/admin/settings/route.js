@@ -11,7 +11,27 @@ export async function GET() {
     const session = await getServerSession(authOptions)
     if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    const settings = await prisma.businessSettings.findFirst()
+    let settings = await prisma.businessSettings.findFirst()
+    if (!settings) {
+      settings = await prisma.businessSettings.create({
+        data: {
+          id: 'default',
+          businessName: 'The Cartel Club',
+          phone: '+91 98765 43210',
+          email: 'hello@thecartelclub.com',
+          address: '123 Main Street, Ahmedabad',
+          timezone: 'Asia/Kolkata',
+          openingTime: '12:00',
+          closingTime: '23:00',
+          advanceAmount: 100,
+          fullPaymentOnly: true,
+          bookingHoldMins: 15,
+          maxBookingDays: 30,
+          currency: 'INR',
+          taxRate: 0,
+        },
+      })
+    }
     return NextResponse.json({ settings })
   } catch (error) {
     console.error('Settings GET error:', error)
@@ -27,15 +47,37 @@ export async function PATCH(request) {
     }
 
     const body = await request.json()
-    const { data, errors } = parseSchema(businessSettingsSchema, body)
+    const { data, errors } = parseSchema(businessSettingsSchema.partial(), body)
     if (errors) return NextResponse.json({ error: 'Validation failed', errors }, { status: 422 })
 
-    // Upsert — create default row if it doesn't exist yet
-    const settings = await prisma.businessSettings.upsert({
-      where:  { id: 'default' },
-      update: data,
-      create: { ...data, id: 'default' },
-    })
+    const existing = await prisma.businessSettings.findFirst()
+    let settings
+    if (existing) {
+      settings = await prisma.businessSettings.update({
+        where: { id: existing.id },
+        data,
+      })
+    } else {
+      settings = await prisma.businessSettings.create({
+        data: {
+          id: 'default',
+          businessName: 'The Cartel Club',
+          phone: '+91 98765 43210',
+          email: 'hello@thecartelclub.com',
+          address: '123 Main Street, Ahmedabad',
+          timezone: 'Asia/Kolkata',
+          openingTime: '12:00',
+          closingTime: '23:00',
+          advanceAmount: 100,
+          fullPaymentOnly: true,
+          bookingHoldMins: 15,
+          maxBookingDays: 30,
+          currency: 'INR',
+          taxRate: 0,
+          ...data,
+        },
+      })
+    }
 
     return NextResponse.json({ settings })
   } catch (error) {

@@ -78,7 +78,10 @@ export async function GET() {
 
       const rawEmail = p.user?.email || '—'
       const isSyntheticEmail =
-        rawEmail.endsWith('@cueclub.com') || rawEmail.endsWith('@cueclub.local')
+        rawEmail.endsWith('@thecartelclub.com') ||
+        rawEmail.endsWith('@cartelclub.local') ||
+        rawEmail.endsWith('@cueclub.com') ||
+        rawEmail.endsWith('@cueclub.local')
 
       customers.push({
         id: p.id,

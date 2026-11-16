@@ -22,7 +22,7 @@ import {
 import BookingModal from '@/components/booking-modal'
 
 const STATUS_STYLES = {
-  PENDING_PAYMENT: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+  PENDING_PAYMENT: 'bg-amber-400/20 text-amber-300 border-amber-400/40',
   CONFIRMED: 'bg-[#B6F36B]/20 text-[#B6F36B] border-[#B6F36B]/30',
   CHECKED_IN: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
   IN_PROGRESS: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
@@ -318,10 +318,34 @@ export default function CustomerDashboardPage() {
                       {nextBooking.table?.type})
                     </h3>
                   </div>
-                  <Badge className={STATUS_STYLES[nextBooking.status] || ''}>
-                    {nextBooking.status.replace('_', ' ')}
+                  <Badge className={
+                    nextBooking.status === 'PENDING_PAYMENT'
+                      ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
+                      : STATUS_STYLES[nextBooking.status] || ''
+                  }>
+                    {nextBooking.status === 'PENDING_PAYMENT'
+                      ? 'Pending Approval'
+                      : nextBooking.status.replace(/_/g, ' ')}
                   </Badge>
                 </div>
+
+                {nextBooking.status === 'PENDING_PAYMENT' && (
+                  <div className="p-3 rounded-xl bg-amber-400/10 border border-amber-400/30 text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <span>
+                      ⏳ WhatsApp Payment Verification Pending. Your table will be confirmed once admin approves.
+                    </span>
+                    <a
+                      href={`https://wa.me/919876543210?text=${encodeURIComponent(
+                        `Hello The Cartel Club! Regarding my booking #${nextBooking.bookingRef?.slice(-8)?.toUpperCase()} for ${nextBooking.table?.name}:`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1 rounded-lg bg-emerald-500 text-black font-semibold text-xs shrink-0 hover:bg-emerald-400 text-center"
+                    >
+                      Chat on WhatsApp
+                    </a>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-3 gap-3 text-sm pt-2 border-t border-white/10">
                   <div>

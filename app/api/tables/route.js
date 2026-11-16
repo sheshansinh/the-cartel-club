@@ -7,7 +7,7 @@ import {
   parseDurationHours,
   intervalsOverlap,
   getDayBounds,
-  ACTIVE_BOOKING_STATUSES,
+  CONFIRMED_BOOKING_STATUSES,
   getBusinessSettings,
 } from '@/lib/services/booking'
 import {
@@ -52,7 +52,39 @@ export async function GET(request) {
 
     const activeFloorTableIds = new Set(activeSessions.map((s) => s.tableId))
 
-    if (!date || !startTimeRaw) {
+    const targetDate = date || new Date().toISOString().slice(0, 10)
+    const { rangeStart, rangeEnd } = getDayBounds(targetDate)
+
+    // 3. Fetch confirmed bookings for that date (pending requests do not lock table until admin approves)
+    const existingBookings = await prisma.booking.findMany({
+      where: {
+        bookingDate: { gte: rangeStart, lte: rangeEnd },
+        status: { in: CONFIRMED_BOOKING_STATUSES },
+      },
+      select: {
+        id: true,
+        tableId: true,
+        startTime: true,
+        endTime: true,
+        customerName: true,
+        phone: true,
+      },
+      orderBy: { startTime: 'asc' },
+    })
+
+    const bookedSlotsByTable = {}
+    for (const b of existingBookings) {
+      if (!bookedSlotsByTable[b.tableId]) bookedSlotsByTable[b.tableId] = []
+      bookedSlotsByTable[b.tableId].push({
+        id: b.id,
+        startTime: b.startTime,
+        endTime: b.endTime,
+        customerName: b.customerName,
+        phone: b.phone,
+      })
+    }
+
+    if (!startTimeRaw) {
       return NextResponse.json({
         tables: tables.map((t) => {
           const { cleanDescription, pricingTiers, effectiveHourlyRate } =
@@ -66,6 +98,7 @@ export async function GET(request) {
               : isOccupiedNow
               ? 'OCCUPIED'
               : 'AVAILABLE'
+          const tableBookedSlots = bookedSlotsByTable[t.id] || []
 
           return {
             ...t,
@@ -74,37 +107,35 @@ export async function GET(request) {
             hourlyRate,
             pricingTiers,
             calculatedTotal: getTablePriceForDuration(t, durationHours),
+            payableAmount: settings.fullPaymentOnly
+              ? getTablePriceForDuration(t, durationHours)
+              : Math.min(
+                  getTablePriceForDuration(t, durationHours),
+                  Number(settings.advanceAmount)
+                ),
             isAvailable: t.status !== 'MAINTENANCE' && t.status !== 'INACTIVE',
+            isSlotBooked: false,
+            conflict: null,
+            bookedSlots: tableBookedSlots,
           }
         }),
+        bookedSlotsByTable,
+        allDayBookings: existingBookings,
+        selectedDate: targetDate,
+        selectedTime: null,
         settings,
       })
     }
 
     const startHHMM = to24Hour(startTimeRaw)
     const endHHMM = addHoursToTime(startHHMM, durationHours)
-    const { rangeStart, rangeEnd } = getDayBounds(date)
 
-    // 3. Fetch active bookings for that date and check overlap using minute arithmetic
-    const existingBookings = await prisma.booking.findMany({
-      where: {
-        bookingDate: { gte: rangeStart, lte: rangeEnd },
-        status: { in: ACTIVE_BOOKING_STATUSES },
-      },
-      select: {
-        tableId: true,
-        startTime: true,
-        endTime: true,
-      },
-    })
-
-    const conflictingTableIds = new Set(
-      existingBookings
-        .filter((b) =>
-          intervalsOverlap(b.startTime, b.endTime, startHHMM, endHHMM)
-        )
-        .map((b) => b.tableId)
-    )
+    const conflictingBookingsByTable = {}
+    for (const b of existingBookings) {
+      if (intervalsOverlap(b.startTime, b.endTime, startHHMM, endHHMM)) {
+        conflictingBookingsByTable[b.tableId] = b
+      }
+    }
 
     const tablesWithAvailability = tables.map((table) => {
       const { cleanDescription, pricingTiers, effectiveHourlyRate } =
@@ -117,6 +148,9 @@ export async function GET(request) {
 
       const isMaintenance =
         table.status === 'MAINTENANCE' || table.status === 'INACTIVE'
+      const conflict = conflictingBookingsByTable[table.id] || null
+      const isSlotBooked = Boolean(conflict)
+      const tableBookedSlots = bookedSlotsByTable[table.id] || []
 
       return {
         ...table,
@@ -125,12 +159,25 @@ export async function GET(request) {
         pricingTiers,
         calculatedTotal: totalAmount,
         payableAmount,
-        isAvailable: !isMaintenance && !conflictingTableIds.has(table.id),
+        isAvailable: !isMaintenance && !isSlotBooked,
+        isSlotBooked,
+        conflict: conflict
+          ? {
+              startTime: conflict.startTime,
+              endTime: conflict.endTime,
+              customerName: conflict.customerName,
+            }
+          : null,
+        bookedSlots: tableBookedSlots,
       }
     })
 
     return NextResponse.json({
       tables: tablesWithAvailability,
+      bookedSlotsByTable,
+      allDayBookings: existingBookings,
+      selectedDate: targetDate,
+      selectedTime: startHHMM,
       settings,
     })
   } catch (error) {

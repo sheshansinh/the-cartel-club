@@ -7,9 +7,26 @@ import bcrypt from 'bcryptjs'
 
 const HR_ROLES = [
   'SUPER_ADMIN',
+  'CO_FOUNDER',
   'BUSINESS_OWNER',
   'MANAGER',
   'ACCOUNTANT',
+  'RECEPTIONIST',
+  'CASHIER',
+  'INVENTORY_MANAGER',
+  'SUPPORT_AGENT',
+]
+
+const STAFF_ROLES = [
+  'SUPER_ADMIN',
+  'CO_FOUNDER',
+  'BUSINESS_OWNER',
+  'MANAGER',
+  'RECEPTIONIST',
+  'CASHIER',
+  'INVENTORY_MANAGER',
+  'ACCOUNTANT',
+  'SUPPORT_AGENT',
 ]
 
 async function ensureDefaultEmployees() {
@@ -19,7 +36,7 @@ async function ensureDefaultEmployees() {
   const defaultStaff = [
     {
       name: 'Rohan Desai',
-      email: 'rohan@cueclub.com',
+      email: 'rohan@thecartelclub.com',
       role: 'MANAGER',
       phone: '+91 98251 10011',
       address: 'Satellite, Ahmedabad',
@@ -27,7 +44,7 @@ async function ensureDefaultEmployees() {
     },
     {
       name: 'Karan Joshi',
-      email: 'karan@cueclub.com',
+      email: 'karan@thecartelclub.com',
       role: 'RECEPTIONIST',
       phone: '+91 98251 10022',
       address: 'Vastrapur, Ahmedabad',
@@ -35,7 +52,7 @@ async function ensureDefaultEmployees() {
     },
     {
       name: 'Meet Parmar',
-      email: 'meet@cueclub.com',
+      email: 'meet@thecartelclub.com',
       role: 'CASHIER',
       phone: '+91 98251 10033',
       address: 'Navrangpura, Ahmedabad',

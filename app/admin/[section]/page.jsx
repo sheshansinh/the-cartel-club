@@ -5,6 +5,7 @@ import AdminShell from '@/components/admin/admin-shell'
 
 const STAFF_ROLES = [
   'SUPER_ADMIN',
+  'CO_FOUNDER',
   'BUSINESS_OWNER',
   'MANAGER',
   'RECEPTIONIST',
@@ -19,6 +20,8 @@ const VALID_SECTIONS = {
   bookings: 'Bookings',
   calendar: 'Calendar',
   tables: 'Tables',
+  'day-logs': 'Club Day Logs',
+  turnover: 'Turnover & Financial History',
   customers: 'Customers',
   loyalty: 'Loyalty & Rewards',
   tickets: 'Support Tickets',

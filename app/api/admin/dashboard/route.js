@@ -23,9 +23,16 @@ import {
 } from '@/lib/services/loyalty'
 import { parseTablePricing } from '@/lib/services/table-pricing'
 import { createAuditLog, getRequestMeta } from '@/lib/services/audit'
+import {
+  normalizeBookingDate,
+  getDayBounds,
+  intervalsOverlap,
+  CONFIRMED_BOOKING_STATUSES,
+} from '@/lib/services/booking'
 
 const STAFF_ROLES = [
   'SUPER_ADMIN',
+  'CO_FOUNDER',
   'BUSINESS_OWNER',
   'MANAGER',
   'RECEPTIONIST',
@@ -55,6 +62,19 @@ function extractPlayerPhone(session) {
     if (match?.[1]) return match[1].trim()
   }
   return ''
+}
+
+function to24Hour(t) {
+  if (!t) return '12:00'
+  if (/^\d{2}:\d{2}$/.test(t)) return t
+  const m = String(t).match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i)
+  if (!m) return t
+  let h = parseInt(m[1], 10)
+  const min = m[2]
+  const mer = m[3].toUpperCase()
+  if (mer === 'PM' && h !== 12) h += 12
+  if (mer === 'AM' && h === 12) h = 0
+  return `${String(h).padStart(2, '0')}:${min}`
 }
 
 export async function GET() {
@@ -119,6 +139,7 @@ export async function GET() {
       readyBookingsRaw,
       productsRaw,
       categories,
+      recentPastSessionsRaw,
     ] = await Promise.all([
       prisma.booking.count(),
       prisma.booking.count({
@@ -174,6 +195,17 @@ export async function GET() {
       prisma.productCategory.findMany({
         where: { isActive: true },
         orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
+      }),
+      prisma.gamingSession.findMany({
+        where: { status: 'COMPLETED' },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        include: {
+          table: true,
+          customer: {
+            include: { user: { select: { id: true, name: true, email: true } } },
+          },
+        },
       }),
     ])
 
@@ -433,7 +465,10 @@ export async function GET() {
 
       const rawEmail = cp.user?.email || ''
       const isSyntheticEmail =
-        rawEmail.endsWith('@cueclub.com') || rawEmail.endsWith('@cueclub.local')
+        rawEmail.endsWith('@thecartelclub.com') ||
+        rawEmail.endsWith('@cartelclub.local') ||
+        rawEmail.endsWith('@cueclub.com') ||
+        rawEmail.endsWith('@cueclub.local')
       savedClients.push({
         id: cp.id,
         userId: cp.userId,
@@ -453,6 +488,41 @@ export async function GET() {
       })
     }
 
+    const activeEmployeesRaw = await prisma.employeeProfile.findMany({
+      where: { isActive: true },
+      include: {
+        user: {
+          select: { id: true, name: true, email: true, role: true },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    })
+    const activeStaff = activeEmployeesRaw.map((e) => ({
+      id: e.id,
+      userId: e.user?.id,
+      name: e.user?.name || 'Staff',
+      role: e.user?.role || 'STAFF',
+      phone: e.phone,
+      email: e.user?.email,
+    }))
+
+    const recentPastSessions = (recentPastSessionsRaw || []).map((s) => ({
+      id: s.id,
+      sessionRef: s.sessionRef,
+      tableName: s.table?.name || 'Table',
+      playerName: extractPlayerName(s),
+      playerPhone: extractPlayerPhone(s),
+      partnerStartedBy: s.partnerStartedBy || null,
+      startTime: s.startTime,
+      endTime: s.endTime,
+      durationHours: Number(s.actualDuration || 1),
+      finalAmount: Number(s.finalAmount || 0),
+      paymentStatus: s.paymentStatus,
+      paymentMethod: s.paymentMethod,
+      notes: s.notes,
+      createdAt: s.createdAt,
+    }))
+
     return NextResponse.json({
       stats: {
         totalBookings,
@@ -467,9 +537,11 @@ export async function GET() {
       },
       tables: tablesFloor,
       recentBookings,
+      recentPastSessions,
       products: productsRaw.map(serializeProduct),
       categories,
       savedClients,
+      employees: activeStaff,
       loyaltyRules,
       loyaltyProgramId: loyaltyProgram?.id || 'default-loyalty',
     })
@@ -502,6 +574,552 @@ export async function POST(request) {
     const body = await request.json()
     const { action } = body
     const { ipAddress, userAgent } = getRequestMeta(request)
+
+    // 0C. ADD_PAST_ENTRY (Backdated / Offline Notepad Entry of Past Table Session or Counter POS Sale)
+    if (action === 'ADD_PAST_ENTRY') {
+      const {
+        entryType = 'TABLE_SESSION', // 'TABLE_SESSION' | 'POS_SALE'
+        tableId,
+        date, // YYYY-MM-DD
+        startTime, // HH:mm or "14:00"
+        endTime, // HH:mm or "16:00"
+        durationHours = 1,
+        tablePrice = null,
+        playerName,
+        playerPhone,
+        playerEmail,
+        paymentStatus = 'PAID', // 'PAID' | 'UNPAID'
+        paymentMethod = 'CASH', // 'CASH' | 'UPI' | 'CARD' | 'NET_BANKING'
+        posItems = [], // array of { productId, quantity, unitPrice }
+        partnerStartedBy = '',
+        employeeId = null,
+        notes = '',
+      } = body
+
+      const now = new Date()
+      const datePart = date ? String(date).trim() : now.toISOString().slice(0, 10)
+      const [sh, sm] = String(startTime || '12:00').split(':').map(Number)
+      const startDateTime = new Date(`${datePart}T${String(sh || 12).padStart(2, '0')}:${String(sm || 0).padStart(2, '0')}:00`)
+      if (Number.isNaN(startDateTime.getTime())) {
+        return NextResponse.json({ error: 'Invalid date or start time provided' }, { status: 400 })
+      }
+
+      let endDateTime
+      if (endTime) {
+        const [eh, em] = String(endTime).split(':').map(Number)
+        endDateTime = new Date(`${datePart}T${String(eh || 13).padStart(2, '0')}:${String(em || 0).padStart(2, '0')}:00`)
+        if (endDateTime <= startDateTime) {
+          endDateTime.setDate(endDateTime.getDate() + 1)
+        }
+      } else {
+        const durHrs = Math.max(0.1, Number(durationHours || 1))
+        endDateTime = new Date(startDateTime.getTime() + durHrs * 3600000)
+      }
+
+      const actualDuration = Math.max(
+        0.1,
+        Number(durationHours) ||
+          Number(((endDateTime.getTime() - startDateTime.getTime()) / 3600000).toFixed(2))
+      )
+
+      let customerId = null
+      if (playerName || playerPhone || playerEmail) {
+        customerId = await resolveOrCreateCustomer({
+          customerName: playerName ? String(playerName).trim() : null,
+          customerPhone: playerPhone ? String(playerPhone).trim() : null,
+          customerEmail: playerEmail ? String(playerEmail).trim().toLowerCase() : null,
+        })
+      }
+
+      const isPaid = paymentStatus === 'PAID'
+      const safePaymentMethod = paymentMethod || 'CASH'
+
+      if (entryType === 'TABLE_SESSION') {
+        if (!tableId) {
+          return NextResponse.json({ error: 'Please select a table for the past session' }, { status: 400 })
+        }
+
+        const table = await prisma.table.findUnique({ where: { id: tableId } })
+        if (!table) {
+          return NextResponse.json({ error: 'Table not found' }, { status: 404 })
+        }
+
+        const hasCustomPrice =
+          tablePrice !== null &&
+          tablePrice !== undefined &&
+          tablePrice !== '' &&
+          !Number.isNaN(Number(tablePrice)) &&
+          Number(tablePrice) >= 0
+
+        const finalTableAmount = hasCustomPrice
+          ? Number(Number(tablePrice).toFixed(2))
+          : Number((actualDuration * Number(table.hourlyRate || 200)).toFixed(2))
+
+        const hourlyRate =
+          actualDuration > 0
+            ? Number((finalTableAmount / actualDuration).toFixed(2))
+            : Number(table.hourlyRate)
+
+        const sessionRef = `PAST-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`
+        const safePlayerName = playerName ? String(playerName).trim() : 'Walk-in Player'
+        const partnerTag = partnerStartedBy ? `[Partner Starting: ${partnerStartedBy}] ` : ''
+        const notePrefix = notes
+          ? `${partnerTag}[Offline Notepad Entry] ${notes} — Guest: ${safePlayerName}`
+          : `${partnerTag}[Offline Notepad Entry] Guest: ${safePlayerName}${playerPhone ? ` (${playerPhone})` : ''}`
+
+        const result = await prisma.$transaction(async (tx) => {
+          const gamingSess = await tx.gamingSession.create({
+            data: {
+              sessionRef,
+              customerId,
+              employeeId: employeeId || null,
+              partnerStartedBy: partnerStartedBy ? String(partnerStartedBy).trim() : null,
+              tableId,
+              sessionType: 'WALK_IN',
+              status: 'COMPLETED',
+              startTime: startDateTime,
+              endTime: endDateTime,
+              expectedEndTime: endDateTime,
+              actualDuration: Number(actualDuration.toFixed(2)),
+              hourlyRate,
+              totalCharge: finalTableAmount,
+              discountAmount: 0,
+              finalAmount: finalTableAmount,
+              paymentStatus: isPaid ? 'PAID' : 'UNPAID',
+              paymentMethod: safePaymentMethod,
+              notes: notePrefix,
+            },
+            include: {
+              table: true,
+              customer: { include: { user: true } },
+            },
+          })
+
+          if (isPaid && finalTableAmount > 0) {
+            await tx.payment.create({
+              data: {
+                amount: finalTableAmount,
+                currency: 'INR',
+                status: 'PAID',
+                paymentType: 'SESSION_PAYMENT',
+                paymentMethod: safePaymentMethod,
+                paidAt: endDateTime || startDateTime,
+                metadata: JSON.stringify({
+                  sessionId: gamingSess.id,
+                  sessionRef: gamingSess.sessionRef,
+                  tableName: table.name,
+                  offlineEntry: true,
+                  playerName: safePlayerName,
+                }),
+              },
+            })
+          }
+
+          let createdPosSale = null
+          if (Array.isArray(posItems) && posItems.length > 0) {
+            const validItems = []
+            let posSubtotal = 0
+
+            for (const item of posItems) {
+              const qty = Math.max(1, Number(item.quantity || 1))
+              const prod = await tx.product.findUnique({ where: { id: item.productId } })
+              if (!prod) continue
+
+              const unitPrice =
+                item.unitPrice !== undefined && item.unitPrice !== null && Number(item.unitPrice) >= 0
+                  ? Number(item.unitPrice)
+                  : Number(prod.sellingPrice)
+              const itemTotal = Number((unitPrice * qty).toFixed(2))
+              posSubtotal += itemTotal
+
+              await recordStockMovement({
+                productId: prod.id,
+                movementType: 'SALE',
+                quantity: qty,
+                reason: `Offline Notepad Past Entry (${gamingSess.sessionRef.slice(-6).toUpperCase()})`,
+                referenceId: gamingSess.id,
+                referenceType: 'GamingSessionPOS',
+                createdBy: session.user.id,
+                tx,
+              })
+
+              validItems.push({
+                productId: prod.id,
+                quantity: qty,
+                unitPrice,
+                discount: 0,
+                totalPrice: itemTotal,
+              })
+            }
+
+            if (validItems.length > 0) {
+              const saleRef = `TAB-PAST-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`
+              createdPosSale = await tx.pOSSale.create({
+                data: {
+                  saleRef,
+                  customerId,
+                  subtotal: Number(posSubtotal.toFixed(2)),
+                  discountAmount: 0,
+                  taxAmount: 0,
+                  totalAmount: Number(posSubtotal.toFixed(2)),
+                  paymentMethod: safePaymentMethod,
+                  paymentStatus: isPaid ? 'PAID' : 'UNPAID',
+                  saleDate: startDateTime,
+                  notes: `SESSION_TAB:${gamingSess.id} | Offline Notepad Past Entry`,
+                  items: { create: validItems },
+                },
+                include: { items: { include: { product: true } } },
+              })
+
+              if (isPaid && posSubtotal > 0) {
+                await tx.payment.create({
+                  data: {
+                    amount: Number(posSubtotal.toFixed(2)),
+                    currency: 'INR',
+                    status: 'PAID',
+                    paymentType: 'POS_SALE',
+                    paymentMethod: safePaymentMethod,
+                    paidAt: startDateTime,
+                    metadata: JSON.stringify({
+                      saleId: createdPosSale.id,
+                      saleRef: createdPosSale.saleRef,
+                      sessionId: gamingSess.id,
+                      offlineEntry: true,
+                    }),
+                  },
+                })
+              }
+            }
+          }
+
+          return { gamingSession: gamingSess, posSale: createdPosSale }
+        })
+
+        if (customerId) {
+          await syncCustomerStatsAndLoyalty(customerId, result.gamingSession.id)
+        }
+
+        await createAuditLog({
+          userId: session.user.id,
+          action: 'PAST_ENTRY_TABLE_SESSION',
+          entityType: 'GamingSession',
+          entityId: result.gamingSession.id,
+          newValues: {
+            tableId,
+            tableName: table.name,
+            playerName: safePlayerName,
+            actualDuration,
+            finalTableAmount,
+            paymentStatus,
+            paymentMethod: safePaymentMethod,
+            date: datePart,
+          },
+          ipAddress,
+          userAgent,
+        })
+
+        return NextResponse.json(
+          {
+            success: true,
+            entryType: 'TABLE_SESSION',
+            session: result.gamingSession,
+            posSale: result.posSale,
+          },
+          { status: 201 }
+        )
+      }
+
+      if (entryType === 'POS_SALE') {
+        if (!Array.isArray(posItems) || posItems.length === 0) {
+          return NextResponse.json({ error: 'Please add at least one item for the POS sale' }, { status: 400 })
+        }
+
+        const result = await prisma.$transaction(async (tx) => {
+          const validItems = []
+          let posSubtotal = 0
+
+          for (const item of posItems) {
+            const qty = Math.max(1, Number(item.quantity || 1))
+            const prod = await tx.product.findUnique({ where: { id: item.productId } })
+            if (!prod) continue
+
+            const unitPrice =
+              item.unitPrice !== undefined && item.unitPrice !== null && Number(item.unitPrice) >= 0
+                ? Number(item.unitPrice)
+                : Number(prod.sellingPrice)
+            const itemTotal = Number((unitPrice * qty).toFixed(2))
+            posSubtotal += itemTotal
+
+            await recordStockMovement({
+              productId: prod.id,
+              movementType: 'SALE',
+              quantity: qty,
+              reason: `Offline Notepad Counter POS Sale (${datePart})`,
+              createdBy: session.user.id,
+              tx,
+            })
+
+            validItems.push({
+              productId: prod.id,
+              quantity: qty,
+              unitPrice,
+              discount: 0,
+              totalPrice: itemTotal,
+            })
+          }
+
+          if (validItems.length === 0) {
+            throw new Error('No valid products found for POS sale')
+          }
+
+          const saleRef = `POS-PAST-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`
+          const sale = await tx.pOSSale.create({
+            data: {
+              saleRef,
+              customerId,
+              subtotal: Number(posSubtotal.toFixed(2)),
+              discountAmount: 0,
+              taxAmount: 0,
+              totalAmount: Number(posSubtotal.toFixed(2)),
+              paymentMethod: safePaymentMethod,
+              paymentStatus: isPaid ? 'PAID' : 'UNPAID',
+              saleDate: startDateTime,
+              notes: notes ? `[Offline Notepad POS Sale] ${notes}` : `[Offline Notepad POS Sale]`,
+              items: { create: validItems },
+            },
+            include: { items: { include: { product: true } } },
+          })
+
+          if (isPaid && posSubtotal > 0) {
+            await tx.payment.create({
+              data: {
+                amount: Number(posSubtotal.toFixed(2)),
+                currency: 'INR',
+                status: 'PAID',
+                paymentType: 'POS_SALE',
+                paymentMethod: safePaymentMethod,
+                paidAt: startDateTime,
+                metadata: JSON.stringify({
+                  saleId: sale.id,
+                  saleRef: sale.saleRef,
+                  offlineEntry: true,
+                }),
+              },
+            })
+          }
+
+          return sale
+        })
+
+        if (customerId) {
+          await syncCustomerStatsAndLoyalty(customerId)
+        }
+
+        await createAuditLog({
+          userId: session.user.id,
+          action: 'PAST_ENTRY_POS_SALE',
+          entityType: 'POSSale',
+          entityId: result.id,
+          newValues: {
+            saleRef: result.saleRef,
+            totalAmount: result.totalAmount,
+            paymentStatus,
+            paymentMethod: safePaymentMethod,
+            date: datePart,
+          },
+          ipAddress,
+          userAgent,
+        })
+
+        return NextResponse.json(
+          {
+            success: true,
+            entryType: 'POS_SALE',
+            posSale: result,
+          },
+          { status: 201 }
+        )
+      }
+
+      return NextResponse.json({ error: 'Unsupported entryType' }, { status: 400 })
+    }
+
+    // 0D. CREATE_FUTURE_BOOKING (Phone Call / Advance Reservation from Dashboard)
+    if (action === 'CREATE_FUTURE_BOOKING') {
+      const {
+        tableId,
+        date, // YYYY-MM-DD
+        startTime, // "18:00" or "6:00 PM"
+        durationHours = 1,
+        totalAmount = null,
+        advanceAmount = 0,
+        customerName,
+        phone,
+        email,
+        paymentMethod = 'UPI',
+        partnerStartedBy = '',
+        notes = '',
+      } = body
+
+      if (!customerName || !phone || !tableId || !date || !startTime) {
+        return NextResponse.json(
+          { error: 'Please enter customer name, phone, table, date, and start time' },
+          { status: 400 }
+        )
+      }
+
+      const table = await prisma.table.findUnique({ where: { id: tableId } })
+      if (!table || !table.isActive) {
+        return NextResponse.json({ error: 'Selected table is not active or available' }, { status: 400 })
+      }
+
+      const hours = Math.max(0.5, parseFloat(durationHours) || 1)
+      const startHHMM = /^\d{2}:\d{2}$/.test(startTime) ? startTime : to24Hour(startTime)
+      const [sh, sm] = startHHMM.split(':').map(Number)
+      const endTotalMins = (sh || 0) * 60 + (sm || 0) + Math.round(hours * 60)
+      const endH = Math.floor(endTotalMins / 60) % 24
+      const endM = endTotalMins % 60
+      const endHHMM = `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`
+
+      const { normalized: dateObj, rangeStart, rangeEnd } = getDayBounds(date)
+
+      // Conflict detection for that table & date slot against confirmed/in-progress reservations
+      const conflict = await prisma.booking.findFirst({
+        where: {
+          tableId,
+          bookingDate: {
+            gte: rangeStart,
+            lte: rangeEnd,
+          },
+          status: { in: CONFIRMED_BOOKING_STATUSES },
+          AND: [{ startTime: { lt: endHHMM } }, { endTime: { gt: startHHMM } }],
+        },
+      })
+
+      if (conflict) {
+        return NextResponse.json(
+          {
+            error: `Table is already booked from ${conflict.startTime} to ${conflict.endTime} by ${conflict.customerName}${conflict.phone ? ` (${conflict.phone})` : ''}`,
+          },
+          { status: 409 }
+        )
+      }
+
+      const calculatedTotal = Number((hours * Number(table.hourlyRate || 200)).toFixed(2))
+      const finalTotalAmount =
+        totalAmount !== null && totalAmount !== undefined && !Number.isNaN(Number(totalAmount)) && Number(totalAmount) > 0
+          ? Number(Number(totalAmount).toFixed(2))
+          : calculatedTotal
+
+      const advAmt = Math.max(0, Number(advanceAmount || 0))
+      let paymentStatus = 'UNPAID'
+      if (advAmt >= finalTotalAmount && finalTotalAmount > 0) {
+        paymentStatus = 'PAID'
+      } else if (advAmt > 0) {
+        paymentStatus = 'PARTIALLY_PAID'
+      }
+
+      let customerId = null
+      try {
+        customerId = await resolveOrCreateCustomer({
+          customerName,
+          customerPhone: phone,
+          customerEmail: email,
+        })
+      } catch (e) {
+        console.error('Customer resolution note:', e)
+      }
+
+      const bookingRef = `PHN-${Date.now().toString(36).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`
+      const partnerTag = partnerStartedBy ? `[Partner Starting: ${partnerStartedBy}] ` : ''
+      const phoneNote = notes
+        ? `${partnerTag}[Phone Call Booking] ${notes}`
+        : `${partnerTag}[Phone Call Booking by Staff]`
+
+      const newBooking = await prisma.$transaction(async (tx) => {
+        const b = await tx.booking.create({
+          data: {
+            bookingRef,
+            customerId,
+            customerName: String(customerName).trim(),
+            phone: String(phone).trim(),
+            email: email ? String(email).trim().toLowerCase() : null,
+            tableId,
+            bookingDate: dateObj,
+            startTime: startHHMM,
+            endTime: endHHMM,
+            durationHours: hours,
+            status: 'CONFIRMED',
+            paymentStatus,
+            totalAmount: finalTotalAmount,
+            advanceAmount: advAmt,
+            partnerStartedBy: partnerStartedBy ? String(partnerStartedBy).trim() : null,
+            notes: phoneNote,
+          },
+          include: { table: true },
+        })
+
+        await tx.bookingStatusHistory.create({
+          data: {
+            bookingId: b.id,
+            oldStatus: 'PENDING_PAYMENT',
+            newStatus: 'CONFIRMED',
+            changedBy: session.user.id,
+            reason: 'Phone reservation created by staff on dashboard',
+          },
+        })
+
+        if (advAmt > 0) {
+          await tx.payment.create({
+            data: {
+              booking: { connect: { id: b.id } },
+              amount: advAmt,
+              currency: 'INR',
+              status: 'PAID',
+              paymentType: advAmt >= finalTotalAmount ? 'BOOKING_FULL' : 'BOOKING_ADVANCE',
+              paymentMethod: paymentMethod || 'UPI',
+              paidAt: new Date(),
+              metadata: JSON.stringify({
+                bookingRef: b.bookingRef,
+                customerName: b.customerName,
+                tableName: table.name,
+                source: 'PHONE_BOOKING',
+              }),
+            },
+          })
+        }
+
+        return b
+      })
+
+      await createAuditLog({
+        userId: session.user.id,
+        action: 'FUTURE_PHONE_BOOKING_CREATED',
+        entityType: 'Booking',
+        entityId: newBooking.id,
+        newValues: {
+          tableId,
+          tableName: table.name,
+          customerName,
+          phone,
+          bookingDate: date,
+          startTime: startHHMM,
+          endTime: endHHMM,
+          advanceAmount: advAmt,
+          paymentStatus,
+        },
+        ipAddress,
+        userAgent,
+      })
+
+      return NextResponse.json(
+        {
+          success: true,
+          booking: newBooking,
+        },
+        { status: 201 }
+      )
+    }
 
     // 0. SAVE_LOYALTY_RULE (Configure milestone hours -> bonus hours directly on Dashboard)
     if (action === 'SAVE_LOYALTY_RULE') {
@@ -593,6 +1211,7 @@ export async function POST(request) {
         redeemRewardHours = 0,
         sessionType = 'WALK_IN',
         isPrepaid = false,
+        partnerStartedBy = null,
       } = body
 
       if (!bookingId && (!playerName || !String(playerName).trim())) {
@@ -671,6 +1290,7 @@ export async function POST(request) {
         expectedDurationHours: Number(durationHours || 1),
         customTablePrice,
         redeemRewardHours: Number(redeemRewardHours || 0),
+        partnerStartedBy: partnerStartedBy ? String(partnerStartedBy).trim() : null,
         notes: playerName
           ? `Guest: ${String(playerName).trim()}${cleanPhone ? ` (${cleanPhone})` : ''}`
           : null,
@@ -1015,7 +1635,9 @@ export async function POST(request) {
           if (tableAmount > 0) {
             await tx.payment.create({
               data: {
-                bookingId: gamingSess.bookingId || null,
+                ...(gamingSess.bookingId
+                  ? { booking: { connect: { id: gamingSess.bookingId } } }
+                  : {}),
                 amount: tableAmount,
                 currency: 'INR',
                 status: 'PAID',

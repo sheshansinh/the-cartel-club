@@ -8,6 +8,8 @@ import AdminDashboard from '@/components/admin/admin-dashboard'
 import AdminBookings from '@/components/admin/admin-bookings'
 import AdminCalendar from '@/components/admin/admin-calendar'
 import AdminTables from '@/components/admin/admin-tables'
+import AdminDayLogs from '@/components/admin/admin-day-logs'
+import AdminTurnover from '@/components/admin/admin-turnover'
 import AdminCustomers from '@/components/admin/admin-customers'
 import AdminPayments from '@/components/admin/admin-payments'
 import AdminInventory from '@/components/admin/admin-inventory'
@@ -63,6 +65,8 @@ export default function AdminShell({ user, initialSection = 'dashboard' }) {
             <TabsContent value="bookings" className="mt-0"><AdminBookings /></TabsContent>
             <TabsContent value="calendar" className="mt-0"><AdminCalendar /></TabsContent>
             <TabsContent value="tables" className="mt-0"><AdminTables /></TabsContent>
+            <TabsContent value="day-logs" className="mt-0"><AdminDayLogs /></TabsContent>
+            <TabsContent value="turnover" className="mt-0"><AdminTurnover /></TabsContent>
             <TabsContent value="customers" className="mt-0"><AdminCustomers /></TabsContent>
             <TabsContent value="payments" className="mt-0"><AdminPayments /></TabsContent>
             <TabsContent value="inventory" className="mt-0"><AdminInventory /></TabsContent>

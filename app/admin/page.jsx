@@ -8,6 +8,7 @@ export const metadata = {
 
 const STAFF_ROLES = [
   'SUPER_ADMIN',
+  'CO_FOUNDER',
   'BUSINESS_OWNER',
   'MANAGER',
   'RECEPTIONIST',

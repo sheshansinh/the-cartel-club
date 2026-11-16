@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { getDayBounds, intervalsOverlap } from '@/lib/services/booking'
+import { checkAndIssueRewards } from '@/lib/services/loyalty'
 
 export async function GET(request) {
   try {
@@ -58,30 +60,100 @@ export async function PATCH(request) {
       return NextResponse.json({ error: 'bookingId and status are required' }, { status: 400 })
     }
 
-    // Fetch current status for history
+    // Fetch current status and details for conflict check & history
     const current = await prisma.booking.findUnique({
       where:  { id: bookingId },
-      select: { status: true },
+      include: { table: true },
     })
     if (!current) return NextResponse.json({ error: 'Booking not found' }, { status: 404 })
+
+    // If admin is approving/confirming, verify no other booking is CONFIRMED on this table for this slot
+    if (status === 'CONFIRMED' && current.status !== 'CONFIRMED') {
+      const { rangeStart, rangeEnd } = getDayBounds(current.bookingDate)
+      const conflictingBooking = await prisma.booking.findFirst({
+        where: {
+          id: { not: bookingId },
+          tableId: current.tableId,
+          bookingDate: { gte: rangeStart, lte: rangeEnd },
+          status: { in: ['CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'] },
+          AND: [
+            { startTime: { lt: current.endTime } },
+            { endTime: { gt: current.startTime } },
+          ],
+        },
+      })
+      if (conflictingBooking) {
+        return NextResponse.json(
+          {
+            error: `Cannot approve: Table "${current.table?.name || 'Table'}" already has a confirmed booking (#${conflictingBooking.bookingRef?.slice(-8)?.toUpperCase() || conflictingBooking.id.slice(-8)}) for ${conflictingBooking.startTime} - ${conflictingBooking.endTime}`,
+          },
+          { status: 409 }
+        )
+      }
+    }
 
     const booking = await prisma.$transaction(async (tx) => {
       const updated = await tx.booking.update({
         where:   { id: bookingId },
-        data:    { status, ...(status === 'CANCELLED' && { cancelledAt: new Date(), cancelReason: reason }) },
+        data:    {
+          status,
+          ...(status === 'CONFIRMED' && {
+            paymentStatus: 'PAID',
+            holdExpiresAt: null,
+          }),
+          ...(status === 'CANCELLED' && {
+            cancelledAt: new Date(),
+            cancelReason: reason || 'Cancelled by admin',
+          }),
+        },
         include: { table: true, payments: { take: 1 } },
       })
+
       await tx.bookingStatusHistory.create({
         data: {
           bookingId,
           oldStatus: current.status,
           newStatus: status,
           changedBy: session.user?.id,
-          reason:    reason ?? null,
+          reason:    reason || (status === 'CONFIRMED' ? 'Approved & confirmed by admin via WhatsApp payment verification' : null),
         },
       })
+
+      // When confirmed, create a Payment record if one doesn't exist yet
+      if (status === 'CONFIRMED') {
+        const existingPayment = await tx.payment.findFirst({
+          where: { bookingId },
+        })
+        if (!existingPayment) {
+          await tx.payment.create({
+            data: {
+              booking: { connect: { id: bookingId } },
+              amount: updated.totalAmount,
+              currency: 'INR',
+              paymentMethod: 'UPI',
+              paymentType: 'BOOKING_FULL',
+              status: 'PAID',
+              metadata: JSON.stringify({
+                note: 'Confirmed via WhatsApp payment verification',
+                approvedBy: session.user?.id || 'admin',
+              }),
+              paidAt: new Date(),
+            },
+          })
+        }
+      }
+
       return updated
     })
+
+    // Update customer loyalty hours if booking is linked to a customer profile
+    if (status === 'CONFIRMED' && booking.customerId) {
+      try {
+        await checkAndIssueRewards(booking.customerId)
+      } catch (err) {
+        console.error('Failed to update loyalty hours on booking approval:', err)
+      }
+    }
 
     return NextResponse.json({ booking })
   } catch (error) {

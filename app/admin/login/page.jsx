@@ -13,6 +13,7 @@ export default async function AdminLoginPage() {
   const session = await getServerSession(authOptions)
   const STAFF_ROLES = [
     'SUPER_ADMIN',
+    'CO_FOUNDER',
     'BUSINESS_OWNER',
     'MANAGER',
     'RECEPTIONIST',

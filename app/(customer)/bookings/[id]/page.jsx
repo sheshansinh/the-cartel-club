@@ -14,11 +14,12 @@ import {
   XCircle,
   History,
   Printer,
+  MessageCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
 const STATUS_STYLES = {
-  PENDING_PAYMENT: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+  PENDING_PAYMENT: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
   CONFIRMED: 'bg-[#B6F36B]/20 text-[#B6F36B] border-[#B6F36B]/30',
   CHECKED_IN: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
   IN_PROGRESS: 'bg-purple-500/20 text-purple-400 border-purple-500/30',
@@ -33,6 +34,7 @@ export default function CustomerBookingDetailPage({ params }) {
   const bookingId = resolvedParams.id
 
   const [booking, setBooking] = useState(null)
+  const [businessSettings, setBusinessSettings] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [cancelling, setCancelling] = useState(false)
@@ -48,6 +50,7 @@ export default function CustomerBookingDetailPage({ params }) {
           return
         }
         setBooking(data.booking)
+        if (data.businessSettings) setBusinessSettings(data.businessSettings)
       } catch (err) {
         console.error('Error loading booking detail:', err)
         setError('Failed to load booking details')
@@ -133,7 +136,7 @@ export default function CustomerBookingDetailPage({ params }) {
                 Booking #{booking.bookingRef.slice(-8).toUpperCase()}
               </h1>
               <Badge className={STATUS_STYLES[booking.status] || ''}>
-                {booking.status.replace('_', ' ')}
+                {booking.status === 'PENDING_PAYMENT' ? 'Pending Approval' : booking.status.replace('_', ' ')}
               </Badge>
             </div>
             <p className="text-xs text-[#929B95] mt-0.5">
@@ -143,6 +146,20 @@ export default function CustomerBookingDetailPage({ params }) {
         </div>
 
         <div className="flex items-center gap-2">
+          {booking.status === 'PENDING_PAYMENT' && (
+            <a
+              href={`https://wa.me/${(businessSettings?.whatsappNumber || businessSettings?.phone || '919876543210').replace(/\D/g, '')}?text=${encodeURIComponent(
+                `Hello The Cartel Club! I submitted booking #${booking.bookingRef.slice(-8).toUpperCase()} for ${booking.table?.name || 'Table'} on ${new Date(booking.bookingDate).toLocaleDateString('en-IN')} (${booking.startTime}-${booking.endTime}) for ₹${Number(booking.totalAmount).toFixed(0)}. Please confirm payment and approve my booking.`
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Button size="sm" className="bg-[#25D366] hover:bg-[#20ba5a] text-black font-semibold">
+                <MessageCircle className="w-4 h-4 mr-1.5" />
+                WhatsApp Us
+              </Button>
+            </a>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -172,6 +189,33 @@ export default function CustomerBookingDetailPage({ params }) {
           )}
         </div>
       </div>
+
+      {booking.status === 'PENDING_PAYMENT' && (
+        <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-amber-400 font-semibold text-sm">
+              <Clock className="w-4 h-4" />
+              Awaiting WhatsApp Payment Verification & Admin Approval
+            </div>
+            <p className="text-xs text-[#929B95]">
+              Your booking request is received. Once our team verifies your WhatsApp payment of ₹{Number(booking.totalAmount).toFixed(0)}, an admin will approve it and your table will be reserved.
+            </p>
+          </div>
+          <a
+            href={`https://wa.me/${(businessSettings?.whatsappNumber || businessSettings?.phone || '919876543210').replace(/\D/g, '')}?text=${encodeURIComponent(
+              `Hello The Cartel Club! I submitted booking #${booking.bookingRef.slice(-8).toUpperCase()} for ${booking.table?.name || 'Table'} on ${new Date(booking.bookingDate).toLocaleDateString('en-IN')} (${booking.startTime}-${booking.endTime}) for ₹${Number(booking.totalAmount).toFixed(0)}. Please confirm payment and approve my booking.`
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="shrink-0"
+          >
+            <Button size="sm" className="bg-[#25D366] hover:bg-[#20ba5a] text-black font-semibold text-xs">
+              <MessageCircle className="w-3.5 h-3.5 mr-1.5" />
+              Send Payment Slip
+            </Button>
+          </a>
+        </div>
+      )}
 
       {/* Main Details Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
