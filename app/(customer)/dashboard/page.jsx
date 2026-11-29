@@ -503,7 +503,7 @@ export default function CustomerDashboardPage() {
         <CardContent className="p-6">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8]">
-              Recent Bookings
+              Recent Online Bookings
             </h2>
             <Link
               href="/bookings"
@@ -570,6 +570,90 @@ export default function CustomerDashboardPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Synced Walk-In & Table Sessions + Counter Purchases */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <Card className="bg-[#111615] border-white/10 rounded-2xl">
+          <CardContent className="p-6">
+            <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8] mb-4">
+              Walk-In &amp; Table Sessions ({profileData?.recentSessions?.length || 0})
+            </h2>
+            {(!profileData?.recentSessions || profileData.recentSessions.length === 0) ? (
+              <p className="text-sm text-[#929B95] py-6 text-center">
+                No walk-in or floor sessions linked yet. Share your phone number or email at the counter to sync automatically!
+              </p>
+            ) : (
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                {profileData.recentSessions.map((s) => (
+                  <div
+                    key={s.id}
+                    className="p-3.5 rounded-xl bg-[#080A0A] border border-white/10 flex items-center justify-between text-xs"
+                  >
+                    <div>
+                      <div className="font-semibold text-[#F4F1E8]">
+                        {s.tableName}{' '}
+                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-mono text-[#B6F36B]">
+                          {s.sessionType === 'WALK_IN' ? 'WALK-IN' : s.sessionType}
+                        </span>
+                      </div>
+                      <div className="text-[#929B95] mt-1">
+                        {new Date(s.startTime).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}{' '}
+                        • {s.actualDuration}h played
+                        {s.partnerStartedBy ? ` • Staff: ${s.partnerStartedBy}` : ''}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="font-bold text-[#B6F36B]">₹{s.finalAmount}</div>
+                      <div className="text-[10px] text-[#929B95] font-mono">{s.paymentStatus}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="bg-[#111615] border-white/10 rounded-2xl">
+          <CardContent className="p-6">
+            <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8] mb-4">
+              Counter Purchases &amp; Items ({profileData?.recentPurchases?.length || 0})
+            </h2>
+            {(!profileData?.recentPurchases || profileData.recentPurchases.length === 0) ? (
+              <p className="text-sm text-[#929B95] py-6 text-center">
+                No counter drinks, snacks, or items recorded yet.
+              </p>
+            ) : (
+              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                {profileData.recentPurchases.map((p) => (
+                  <div
+                    key={p.id}
+                    className="p-3.5 rounded-xl bg-[#080A0A] border border-white/10 flex items-center justify-between text-xs"
+                  >
+                    <div>
+                      <div className="font-semibold text-[#F4F1E8]">
+                        {p.items.map((it) => `${it.quantity}x ${it.name}`).join(', ') || p.saleRef}
+                      </div>
+                      <div className="text-[#929B95] mt-1">
+                        {new Date(p.saleDate).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                          year: 'numeric',
+                        })}{' '}
+                        • {p.paymentMethod}
+                      </div>
+                    </div>
+                    <div className="font-bold text-[#D6B36A]">₹{p.totalAmount}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
       <BookingModal
         isOpen={isBookingModalOpen}

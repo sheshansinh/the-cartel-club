@@ -7,6 +7,7 @@ import {
   encodeTableDescription,
   normalizePricingTiers,
 } from '@/lib/services/table-pricing'
+import { getFrameSettings, saveFrameSettings } from '@/lib/services/frame-settings'
 
 function serializeAdminTable(t, activeTableIds = new Set()) {
   const { cleanDescription, pricingTiers, effectiveHourlyRate } =
@@ -35,7 +36,7 @@ export async function GET() {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    const [tables, activeSessions] = await Promise.all([
+    const [tables, activeSessions, frameSettings] = await Promise.all([
       prisma.table.findMany({
         orderBy: [{ sequence: 'asc' }, { createdAt: 'asc' }],
         include: {
@@ -46,12 +47,14 @@ export async function GET() {
         where: { status: { in: ['ACTIVE', 'PAUSED'] } },
         select: { tableId: true },
       }),
+      getFrameSettings(),
     ])
 
     const activeTableIds = new Set(activeSessions.map((s) => s.tableId))
 
     return NextResponse.json({
       tables: tables.map((t) => serializeAdminTable(t, activeTableIds)),
+      frameSettings,
     })
   } catch (error) {
     console.error('Admin tables GET error:', error)
@@ -162,6 +165,11 @@ export async function PATCH(request) {
     }
 
     const body = await request.json()
+
+    if (body.action === 'UPDATE_FRAME_SETTINGS' || body.frameSettings) {
+      const updatedFrameSettings = await saveFrameSettings(body.frameSettings || body)
+      return NextResponse.json({ frameSettings: updatedFrameSettings })
+    }
 
     // Support swapping sequence order of two tables in one call
     if (body.action === 'REORDER_TABLES' && Array.isArray(body.items)) {

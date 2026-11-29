@@ -8,10 +8,10 @@ import {
   LayoutDashboard, CalendarDays, Calendar,
   Table2, Users, CreditCard, ShoppingCart,
   Package, Truck, BarChart3, FileText,
-  Settings, LogOut, Gift,
+  LogOut, Gift,
   DollarSign, UserCog, Wrench, HeadphonesIcon,
-  ClipboardList, Bell, Shield, ChevronRight,
-  Sun, Moon, AlertTriangle, Check, History, TrendingUp,
+  ClipboardList, ChevronRight,
+  Sun, Moon, AlertTriangle, Check, History, TrendingUp, Image as ImageIcon, Phone, BookOpen, PanelBottom,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
@@ -71,16 +71,10 @@ const menuSections = [
         roles: ['SUPER_ADMIN','CO_FOUNDER','BUSINESS_OWNER','MANAGER'] },
       { id: 'assets',     label: 'Assets & Warranties', icon: Wrench,  href: '/admin/assets',
         roles: ['SUPER_ADMIN','CO_FOUNDER','BUSINESS_OWNER','MANAGER'] },
-    ],
-  },
-  {
-    label: 'System',
-    items: [
-      { id: 'notifications', label: 'Notifications', icon: Bell,     href: '/admin/notifications' },
-      { id: 'settings',      label: 'Settings',      icon: Settings, href: '/admin/settings',
-        roles: ['SUPER_ADMIN','CO_FOUNDER','BUSINESS_OWNER'] },
-      { id: 'audit',         label: 'Audit Logs',    icon: Shield,   href: '/admin/audit',
-        roles: ['SUPER_ADMIN','CO_FOUNDER','BUSINESS_OWNER'] },
+      { id: 'gallery',    label: 'Gallery',             icon: ImageIcon, href: '/admin/gallery' },
+      { id: 'contact',    label: 'Contact Page',        icon: Phone,     href: '/admin/contact' },
+      { id: 'about',      label: 'About Us',            icon: BookOpen,  href: '/admin/about' },
+      { id: 'footer',     label: 'Footer',              icon: PanelBottom, href: '/admin/footer' },
     ],
   },
 ]

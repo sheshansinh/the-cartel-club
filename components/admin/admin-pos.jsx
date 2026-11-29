@@ -55,6 +55,9 @@ export default function AdminPOS() {
   // Cart state
   const [cart, setCart] = useState([])
   const [selectedCustomerId, setSelectedCustomerId] = useState('')
+  const [walkInName, setWalkInName] = useState('')
+  const [otherItemNote, setOtherItemNote] = useState('')
+  const [otherItemAmount, setOtherItemAmount] = useState('')
   const [discountAmount, setDiscountAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('CASH')
   const [notes, setNotes] = useState('')
@@ -71,9 +74,9 @@ export default function AdminPOS() {
   const fetchPOSData = useCallback(async () => {
     try {
       setLoading(true)
-      const res = await fetch('/api/pos')
-      if (!res.ok) throw new Error('Failed to load POS data')
-      const data = await res.json()
+      const res = await fetch('/api/pos', { cache: 'no-store' })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || `Failed to load POS data (${res.status})`)
       setProducts(data.products || [])
       setCategories(data.categories || [])
       setSales(data.sales || [])
@@ -167,10 +170,17 @@ export default function AdminPOS() {
     setDiscountAmount('')
     setNotes('')
     setSelectedCustomerId('')
+    setWalkInName('')
+    setOtherItemNote('')
+    setOtherItemAmount('')
   }
 
+  const otherAmountNum = Math.max(0, Number(otherItemAmount || 0) || 0)
   const subtotal = Number(
-    cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0).toFixed(2)
+    (
+      cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0) +
+      otherAmountNum
+    ).toFixed(2)
   )
   const cleanDiscount = Math.min(subtotal, Math.max(0, Number(discountAmount || 0)))
   const taxableAmount = Math.max(0, Number((subtotal - cleanDiscount).toFixed(2)))
@@ -180,8 +190,8 @@ export default function AdminPOS() {
   const grandTotal = Number((taxableAmount + taxAmount).toFixed(2))
 
   const handleCheckout = async () => {
-    if (cart.length === 0) {
-      toast.error('Add at least one item to the cart')
+    if (cart.length === 0 && otherAmountNum <= 0) {
+      toast.error('Add at least one item or custom amount to the cart')
       return
     }
 
@@ -195,7 +205,10 @@ export default function AdminPOS() {
             productId: i.productId,
             quantity: i.quantity,
           })),
+          otherItemNote: otherItemNote.trim(),
+          otherItemAmount: otherAmountNum,
           customerId: selectedCustomerId || null,
+          walkInName: walkInName.trim(),
           discountAmount: cleanDiscount,
           taxRate: businessMeta.taxRate,
           paymentMethod,
@@ -516,23 +529,66 @@ export default function AdminPOS() {
                   </div>
                 )}
 
-                {/* Customer Link (Optional) */}
-                <div>
-                  <label className="text-xs text-[#929B95] mb-1 block">
-                    Link Customer (Optional)
-                  </label>
-                  <select
-                    value={selectedCustomerId}
-                    onChange={(e) => setSelectedCustomerId(e.target.value)}
-                    className="w-full h-9 rounded-md bg-[#080A0A] border border-white/20 px-3 text-xs text-[#F4F1E8]"
-                  >
-                    <option value="">Walk-in Counter Guest</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} {c.phone ? `(${c.phone})` : ''}
-                      </option>
-                    ))}
-                  </select>
+                {/* Other item (not in catalog) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-white/10">
+                  <div>
+                    <label className="text-[11px] text-[#929B95] mb-1 block">
+                      Other item — note
+                    </label>
+                    <Input
+                      value={otherItemNote}
+                      onChange={(e) => setOtherItemNote(e.target.value)}
+                      placeholder="Anything not in the list"
+                      className="h-9 bg-[#080A0A] border-white/20 text-xs text-[#F4F1E8]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[#929B95] mb-1 block">
+                      Other item amount (₹)
+                    </label>
+                    <Input
+                      type="number"
+                      min="0"
+                      value={otherItemAmount}
+                      onChange={(e) => setOtherItemAmount(e.target.value)}
+                      placeholder="0"
+                      className="h-9 bg-[#080A0A] border-white/20 text-sm font-mono font-bold text-[#F4F1E8]"
+                    />
+                  </div>
+                </div>
+
+                {/* Customer Link / Walk-in Name (Optional) */}
+                <div className="space-y-2">
+                  <div>
+                    <label className="text-xs text-[#929B95] mb-1 block">
+                      Link Customer (Optional)
+                    </label>
+                    <select
+                      value={selectedCustomerId}
+                      onChange={(e) => setSelectedCustomerId(e.target.value)}
+                      className="w-full h-9 rounded-md bg-[#080A0A] border border-white/20 px-3 text-xs text-[#F4F1E8]"
+                    >
+                      <option value="">Walk-in Counter Guest</option>
+                      {customers.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} {c.phone ? `(${c.phone})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {!selectedCustomerId && (
+                    <div>
+                      <label className="text-[11px] text-[#929B95] mb-1 block">
+                        Walk-in Customer Name / Note (Optional)
+                      </label>
+                      <Input
+                        value={walkInName}
+                        onChange={(e) => setWalkInName(e.target.value)}
+                        placeholder="e.g. Rahul (optional — leave blank for Walk-in)"
+                        className="h-9 bg-[#080A0A] border-white/20 text-xs text-[#F4F1E8]"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {/* Discount & Payment Method */}
@@ -592,7 +648,7 @@ export default function AdminPOS() {
                 </div>
 
                 <Button
-                  disabled={cart.length === 0 || checkingOut}
+                  disabled={(cart.length === 0 && otherAmountNum <= 0) || checkingOut}
                   onClick={handleCheckout}
                   className="w-full h-11 bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-bold text-base"
                 >

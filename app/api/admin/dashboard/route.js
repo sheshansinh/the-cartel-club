@@ -7,6 +7,7 @@ import {
   recordStockMovement,
   serializeProduct,
 } from '@/lib/services/inventory'
+import { createPOSSale } from '@/lib/services/pos'
 import {
   startGamingSession,
   extendGamingSession,
@@ -22,6 +23,12 @@ import {
   getCustomerHoursBreakdown,
 } from '@/lib/services/loyalty'
 import { parseTablePricing } from '@/lib/services/table-pricing'
+import {
+  getFrameSettings,
+  parseFrameMetaFromNotes,
+  calculateFrameCharge,
+  parseSnookerRDFromNotes,
+} from '@/lib/services/frame-settings'
 import { createAuditLog, getRequestMeta } from '@/lib/services/audit'
 import {
   normalizeBookingDate,
@@ -270,7 +277,11 @@ export async function GET() {
           s.finalAmount !== undefined &&
           Number(s.finalAmount) === 0 &&
           s.paymentStatus === 'PAID')
-      const tableCharge = Number(
+      const frameMeta = parseFrameMetaFromNotes(s.notes)
+      const rdMeta = parseSnookerRDFromNotes(s.notes)
+      const isSnookerRD = Boolean(rdMeta)
+      const isSnookerExtra = String(s.notes || '').includes('[SNOOKER_GAME:EXTRA_GAME]')
+      let tableCharge = Number(
         (hasDiscountOrZeroFinal
           ? Number(s.finalAmount || 0)
           : Number(s.finalAmount) > 0
@@ -278,6 +289,14 @@ export async function GET() {
           : plannedHours * hourlyRate
         ).toFixed(2)
       )
+      if (frameMeta && s.sessionType !== 'COMPLIMENTARY') {
+        const elapsedMs = Math.max(0, Date.now() - new Date(s.startTime).getTime())
+        tableCharge = calculateFrameCharge(elapsedMs, frameMeta).totalCharge
+      } else if (isSnookerRD && s.sessionType !== 'COMPLIMENTARY') {
+        const elapsedMs = Math.max(0, Date.now() - new Date(s.startTime).getTime())
+        const rdMins = Math.max(0, Math.floor(elapsedMs / 60000))
+        tableCharge = Number((rdMins * Number(rdMeta?.ratePerMin ?? 5)).toFixed(2))
+      }
 
       const tableIsPaid = s.paymentStatus === 'PAID' || tableCharge === 0
       const posOrders = posBySessionId.get(s.id) || []
@@ -327,6 +346,9 @@ export async function GET() {
         durationHours: plannedHours,
         hourlyRate,
         tableCharge,
+        isFrameMode: Boolean(frameMeta),
+        frameMeta,
+        snookerGameMode: isSnookerRD ? 'RD' : isSnookerExtra ? 'EXTRA_GAME' : 'REGULAR',
         discountAmount: Number(s.discountAmount || 0),
         discountReason: s.discountReason || null,
         tablePaymentStatus: tableIsPaid ? 'PAID' : 'UNPAID',
@@ -523,6 +545,40 @@ export async function GET() {
       createdAt: s.createdAt,
     }))
 
+    const recentStandalonePosSalesRaw = await prisma.pOSSale.findMany({
+      where: {
+        voidedAt: null,
+        OR: [
+          { notes: null },
+          { NOT: { notes: { contains: 'SESSION_TAB:' } } },
+        ],
+      },
+      take: 10,
+      orderBy: { saleDate: 'desc' },
+      include: {
+        customer: { include: { user: { select: { name: true } } } },
+        items: { include: { product: { select: { name: true } } } },
+      },
+    })
+
+    const recentPosSales = recentStandalonePosSalesRaw.map((p) => {
+      const itemList = (p.items || []).map(
+        (it) => `${Number(it.quantity || 1)}x ${it.product?.name || 'Item'}`
+      )
+      const otherMatch = String(p.notes || '').match(/\[Other:\s*([^\]]+)\]/i)
+      if (otherMatch?.[1]) itemList.push(otherMatch[1].trim())
+      const custMatch = String(p.notes || '').match(/(?:Counter Customer|Customer|Walk-in):\s*([^|\n\r]+)/i)
+      return {
+        id: p.id,
+        saleRef: p.saleRef,
+        customerName: p.customer?.user?.name || custMatch?.[1]?.trim() || 'Walk-in Counter',
+        itemsSummary: itemList.join(', ') || 'Extras',
+        totalAmount: Number(p.totalAmount || 0),
+        paymentMethod: p.paymentMethod,
+        saleDate: p.saleDate,
+      }
+    })
+
     return NextResponse.json({
       stats: {
         totalBookings,
@@ -538,12 +594,14 @@ export async function GET() {
       tables: tablesFloor,
       recentBookings,
       recentPastSessions,
+      recentPosSales,
       products: productsRaw.map(serializeProduct),
       categories,
       savedClients,
       employees: activeStaff,
       loyaltyRules,
       loyaltyProgramId: loyaltyProgram?.id || 'default-loyalty',
+      frameSettings: await getFrameSettings(),
     })
   } catch (error) {
     console.error('Dashboard API error:', error)
@@ -1290,6 +1348,10 @@ export async function POST(request) {
         expectedDurationHours: Number(durationHours || 1),
         customTablePrice,
         redeemRewardHours: Number(redeemRewardHours || 0),
+        isFrameMode: Boolean(body.isFrameMode),
+        frameConfig: body.frameConfig || null,
+        snookerGameMode: body.snookerGameMode || 'REGULAR',
+        rdRate: body.rdRate !== undefined ? Number(body.rdRate) : 5,
         partnerStartedBy: partnerStartedBy ? String(partnerStartedBy).trim() : null,
         notes: playerName
           ? `Guest: ${String(playerName).trim()}${cleanPhone ? ` (${cleanPhone})` : ''}`
@@ -1752,6 +1814,43 @@ export async function POST(request) {
       })
 
       return NextResponse.json({ session: stopped.session })
+    }
+
+    // 7. CREATE_WALKIN_POS_SALE (Quick Point of Sale modal on Dashboard for walk-ins without table bill)
+    if (action === 'CREATE_WALKIN_POS_SALE') {
+      const {
+        customerNote = '',
+        items = [],
+        otherItemNote = '',
+        otherItemAmount = 0,
+        paymentMethod = 'CASH',
+      } = body
+
+      const cleanCustomerNote = String(customerNote || '').trim()
+      let resolvedCustomerId = null
+      if (cleanCustomerNote) {
+        const phoneDigits = cleanCustomerNote.replace(/\D/g, '')
+        if (phoneDigits.length >= 10) {
+          resolvedCustomerId = await resolveOrCreateCustomer({
+            customerName: cleanCustomerNote.replace(/\d+/g, '').trim() || null,
+            customerPhone: phoneDigits.slice(-10),
+          })
+        }
+      }
+
+      const sale = await createPOSSale({
+        items,
+        otherItemNote: String(otherItemNote || '').trim(),
+        otherItemAmount: Number(otherItemAmount || 0),
+        customerId: resolvedCustomerId,
+        paymentMethod: paymentMethod || 'CASH',
+        notes: cleanCustomerNote ? `Counter Customer: ${cleanCustomerNote}` : null,
+        staffUserId: session.user.id,
+        ipAddress,
+        userAgent,
+      })
+
+      return NextResponse.json({ sale }, { status: 201 })
     }
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 })

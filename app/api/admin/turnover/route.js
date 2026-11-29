@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { createAuditLog, getRequestMeta } from '@/lib/services/audit'
 
 const STAFF_ROLES = [
   'SUPER_ADMIN',
@@ -91,30 +92,70 @@ function parseDateRange({ preset = 'this_month', from = null, to = null }) {
   return { startDate, endDate }
 }
 
+const IGNORED_NAMES = new Set([
+  'player name *',
+  'player name',
+  'walk-in player',
+  'advance booking guest',
+  'counter customer',
+  'customer',
+  'guest',
+  'player',
+])
+
+function validNameOrNull(val) {
+  if (!val) return null
+  const trimmed = String(val).trim()
+  if (!trimmed || IGNORED_NAMES.has(trimmed.toLowerCase())) return null
+  return trimmed
+}
+
 function extractCustomerDetails({ customer, booking, notes, defaultName = 'Counter Customer' }) {
   let name = null
   let phone = null
 
   if (booking) {
-    if (booking.customerName) name = String(booking.customerName).trim()
+    name = validNameOrNull(booking.customerName)
     if (booking.phone) phone = String(booking.phone).trim()
   }
 
-  if (!name && customer) {
-    if (customer.user?.name) name = String(customer.user.name).trim()
+  if (!name && customer?.user?.name) {
+    name = validNameOrNull(customer.user.name)
   }
+  if (!name && booking?.customer?.user?.name) {
+    name = validNameOrNull(booking.customer.user.name)
+  }
+
   if (!phone && customer) {
     if (customer.phone) phone = String(customer.phone).trim()
     else if (customer.user?.phone) phone = String(customer.user.phone).trim()
+  }
+  if (!phone && booking?.customer?.phone) {
+    phone = String(booking.customer.phone).trim()
   }
 
   if (notes) {
     const raw = String(notes)
 
+    // Try JSON metadata first (e.g., Razorpay Payment metadata)
+    if (raw.trim().startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw)
+        if (!name) {
+          name = validNameOrNull(parsed.customerName || parsed.name || parsed.playerName)
+        }
+        if (!phone && (parsed.phone || parsed.customerPhone || parsed.playerPhone)) {
+          phone = String(parsed.phone || parsed.customerPhone || parsed.playerPhone).trim()
+        }
+      } catch {
+        // Not valid JSON; fall through to regex parsing
+      }
+    }
+
     if (!name) {
-      const match = raw.match(/(?:Guest|Customer|Player|Walk-in Player|Counter Customer):\s*([^(—\n\r]+)/i)
+      const match = raw.match(/(?:Guest|Customer|Player|Walk-in Player|Counter Customer):\s*([^(—|\n\r]+)/i)
       if (match && match[1]) {
-        name = match[1].trim()
+        name = validNameOrNull(match[1])
       }
     }
 
@@ -222,10 +263,11 @@ export async function GET(request) {
       standalonePosSales.push(pos)
     }
 
-    // 4. Fetch Payments in date window
+    // 4. Fetch Booking Payments in date window (exclude POS_SALE and SESSION_PAYMENT to avoid duplicates)
     const payments = await prisma.payment.findMany({
       where: {
         createdAt: { gte: startDate, lte: endDate },
+        paymentType: { in: ['BOOKING_ADVANCE', 'BOOKING_FULL'] },
         ...(paymentMethodFilter !== 'ALL' ? { paymentMethod: paymentMethodFilter } : {}),
       },
       include: {
@@ -338,6 +380,9 @@ export async function GET(request) {
           paymentMethod: method,
           status: s.paymentStatus || 'PAID',
           partnerStarting,
+          startTime: s.startTime || s.createdAt,
+          endTime: s.endTime || null,
+          notes: s.notes || '',
         })
       }
     }
@@ -362,9 +407,14 @@ export async function GET(request) {
           notes: p.notes,
         })
 
-        const itemNames = (p.items || [])
-          .map((item) => `${Number(item.quantity || 1)}x ${item.product?.name || 'Item'}`)
-          .join(', ')
+        const itemList = (p.items || []).map(
+          (item) => `${Number(item.quantity || 1)}x ${item.product?.name || 'Item'}`
+        )
+        const otherMatch = String(p.notes || '').match(/\[Other:\s*([^\]]+)\]/i)
+        if (otherMatch?.[1]) {
+          itemList.push(otherMatch[1].trim())
+        }
+        const itemNames = itemList.join(', ')
 
         const d = new Date(p.createdAt)
         const dateStr = !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : ''
@@ -392,6 +442,7 @@ export async function GET(request) {
           paymentMethod: method,
           status: p.paymentStatus || 'PAID',
           partnerStarting,
+          notes: p.notes || '',
         })
       }
     }
@@ -451,6 +502,7 @@ export async function GET(request) {
           paymentMethod: method,
           status: pay.status || 'PAID',
           partnerStarting,
+          notes: pay.metadata || '',
         })
       }
     }
@@ -551,5 +603,334 @@ export async function GET(request) {
       { error: 'Failed to fetch turnover history' },
       { status: 500 }
     )
+  }
+}
+
+function buildUpdatedNotes(baseNotes, { customerName, customerPhone, partnerStarting, label = 'Customer' }) {
+  let text = String(baseNotes || '').trim()
+
+  // Remove old customer tag if present so it doesn't duplicate
+  text = text
+    .replace(/(?:Guest|Customer|Player|Walk-in Player|Counter Customer):\s*[^(\n\r]+(?:\s*\((?:Phone:\s*)?[^)]*\))?\s*\|?\s*/gi, '')
+    .replace(/\[Partner Starting:\s*[^\]]+\]\s*/gi, '')
+    .trim()
+
+  const parts = []
+  if (customerName || (customerPhone && customerPhone !== '—')) {
+    const cName = customerName || label
+    const cPhone = customerPhone && customerPhone !== '—' ? ` (Phone: ${customerPhone})` : ''
+    parts.push(`${label}: ${cName}${cPhone}`)
+  }
+  if (partnerStarting) {
+    parts.push(`[Partner Starting: ${partnerStarting}]`)
+  }
+  if (text) {
+    parts.push(text)
+  }
+  return parts.join(' | ').trim() || null
+}
+
+// ── PATCH: Edit any turnover transaction (Session, POS Sale, or Payment) ──────
+export async function PATCH(request) {
+  try {
+    const session = await getServerSession(authOptions)
+    if (!session?.user || !STAFF_ROLES.includes(session.user.role)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const body = await request.json()
+    const {
+      id,
+      type,
+      ref,
+      customerName,
+      customerPhone,
+      startTime,
+      endTime,
+      timestamp,
+      durationMinutes,
+      grossAmount,
+      discountAmount,
+      netAmount,
+      paymentMethod,
+      status,
+      partnerStarting,
+      notes,
+    } = body
+
+    if (!id || !type) {
+      return NextResponse.json({ error: 'Transaction id and type are required' }, { status: 400 })
+    }
+
+    const { ipAddress, userAgent } = getRequestMeta(request)
+    let updatedRecord = null
+
+    if (type === 'TABLE_SESSION') {
+      const existing = await prisma.gamingSession.findUnique({
+        where: { id },
+        include: { booking: true, customer: { include: { user: true } } },
+      })
+      if (!existing) {
+        return NextResponse.json({ error: 'Table session not found' }, { status: 404 })
+      }
+
+      const updateData = {}
+
+      if (ref !== undefined && String(ref).trim() && String(ref).trim() !== existing.sessionRef) {
+        const dup = await prisma.gamingSession.findUnique({ where: { sessionRef: String(ref).trim() } })
+        if (dup && dup.id !== id) {
+          return NextResponse.json({ error: 'Another session already uses this reference' }, { status: 400 })
+        }
+        updateData.sessionRef = String(ref).trim()
+      }
+
+      if (startTime !== undefined && startTime !== '') {
+        const d = new Date(startTime)
+        if (Number.isNaN(d.getTime())) return NextResponse.json({ error: 'Invalid startTime' }, { status: 400 })
+        updateData.startTime = d
+      } else if (timestamp !== undefined && timestamp !== '') {
+        const d = new Date(timestamp)
+        if (!Number.isNaN(d.getTime())) updateData.startTime = d
+      }
+
+      if (endTime !== undefined) {
+        if (endTime === '' || endTime === null) {
+          updateData.endTime = null
+        } else {
+          const d = new Date(endTime)
+          if (Number.isNaN(d.getTime())) return NextResponse.json({ error: 'Invalid endTime' }, { status: 400 })
+          updateData.endTime = d
+        }
+      }
+
+      if (durationMinutes !== undefined && durationMinutes !== '') {
+        updateData.actualDuration = Number((Number(durationMinutes) / 60).toFixed(2))
+      }
+
+      if (grossAmount !== undefined && grossAmount !== '') updateData.totalCharge = Number(grossAmount)
+      if (discountAmount !== undefined && discountAmount !== '') updateData.discountAmount = Number(discountAmount)
+      if (netAmount !== undefined && netAmount !== '') updateData.finalAmount = Number(netAmount)
+      if (paymentMethod !== undefined && paymentMethod !== '') updateData.paymentMethod = paymentMethod
+      if (status !== undefined && status !== '') updateData.paymentStatus = status
+      if (partnerStarting !== undefined) updateData.partnerStartedBy = String(partnerStarting || '').trim() || null
+
+      // Update linked booking or customer if present, and keep notes in sync for walk-ins
+      if (existing.bookingId && (customerName !== undefined || customerPhone !== undefined)) {
+        await prisma.booking.update({
+          where: { id: existing.bookingId },
+          data: {
+            ...(customerName !== undefined ? { customerName: String(customerName).trim() } : {}),
+            ...(customerPhone !== undefined && customerPhone !== '—' ? { phone: String(customerPhone).trim() } : {}),
+            ...(partnerStarting !== undefined ? { partnerStartedBy: String(partnerStarting || '').trim() || null } : {}),
+          },
+        })
+      } else if (existing.customerId && (customerName !== undefined || customerPhone !== undefined)) {
+        if (customerPhone !== undefined && customerPhone !== '—') {
+          await prisma.customerProfile.update({
+            where: { id: existing.customerId },
+            data: { phone: String(customerPhone).trim() },
+          })
+        }
+        if (customerName !== undefined && existing.customer?.userId) {
+          await prisma.user.update({
+            where: { id: existing.customer.userId },
+            data: { name: String(customerName).trim() },
+          })
+        }
+      }
+
+      if (notes !== undefined || customerName !== undefined || customerPhone !== undefined) {
+        const baseNotes = notes !== undefined ? notes : existing.notes
+        if (!existing.bookingId && !existing.customerId) {
+          updateData.notes = buildUpdatedNotes(baseNotes, {
+            customerName,
+            customerPhone,
+            partnerStarting,
+            label: 'Walk-in Player',
+          })
+        } else if (notes !== undefined) {
+          updateData.notes = String(notes || '').trim() || null
+        }
+      }
+
+      updatedRecord = await prisma.gamingSession.update({
+        where: { id },
+        data: updateData,
+      })
+    } else if (type === 'POS_SALE') {
+      const existing = await prisma.pOSSale.findUnique({
+        where: { id },
+        include: { customer: { include: { user: true } } },
+      })
+      if (!existing) {
+        return NextResponse.json({ error: 'POS sale not found' }, { status: 404 })
+      }
+
+      const updateData = {}
+
+      if (ref !== undefined && String(ref).trim() && String(ref).trim() !== existing.saleRef) {
+        const dup = await prisma.pOSSale.findUnique({ where: { saleRef: String(ref).trim() } })
+        if (dup && dup.id !== id) {
+          return NextResponse.json({ error: 'Another POS sale already uses this reference' }, { status: 400 })
+        }
+        updateData.saleRef = String(ref).trim()
+      }
+
+      if (timestamp !== undefined && timestamp !== '') {
+        const d = new Date(timestamp)
+        if (Number.isNaN(d.getTime())) return NextResponse.json({ error: 'Invalid date/time' }, { status: 400 })
+        updateData.createdAt = d
+        updateData.saleDate = d
+      }
+
+      if (grossAmount !== undefined && grossAmount !== '') updateData.subtotal = Number(grossAmount)
+      if (discountAmount !== undefined && discountAmount !== '') updateData.discountAmount = Number(discountAmount)
+      if (netAmount !== undefined && netAmount !== '') updateData.totalAmount = Number(netAmount)
+      if (paymentMethod !== undefined && paymentMethod !== '') updateData.paymentMethod = paymentMethod
+      if (status !== undefined && status !== '') updateData.paymentStatus = status
+
+      if (existing.customerId && (customerName !== undefined || customerPhone !== undefined)) {
+        if (customerPhone !== undefined && customerPhone !== '—') {
+          await prisma.customerProfile.update({
+            where: { id: existing.customerId },
+            data: { phone: String(customerPhone).trim() },
+          })
+        }
+        if (customerName !== undefined && existing.customer?.userId) {
+          await prisma.user.update({
+            where: { id: existing.customer.userId },
+            data: { name: String(customerName).trim() },
+          })
+        }
+      }
+
+      const baseNotes = notes !== undefined ? notes : existing.notes
+      updateData.notes = buildUpdatedNotes(baseNotes, {
+        customerName: !existing.customerId ? customerName : undefined,
+        customerPhone: !existing.customerId ? customerPhone : undefined,
+        partnerStarting,
+        label: 'Counter Customer',
+      })
+
+      updatedRecord = await prisma.pOSSale.update({
+        where: { id },
+        data: updateData,
+      })
+    } else if (type === 'BOOKING_ADVANCE') {
+      const existing = await prisma.payment.findUnique({
+        where: { id },
+        include: { booking: true },
+      })
+      if (!existing) {
+        return NextResponse.json({ error: 'Payment record not found' }, { status: 404 })
+      }
+
+      const updateData = {}
+      if (netAmount !== undefined && netAmount !== '') updateData.amount = Number(netAmount)
+      if (paymentMethod !== undefined && paymentMethod !== '') updateData.paymentMethod = paymentMethod
+      if (status !== undefined && status !== '') updateData.status = status
+
+      if (timestamp !== undefined && timestamp !== '') {
+        const d = new Date(timestamp)
+        if (Number.isNaN(d.getTime())) return NextResponse.json({ error: 'Invalid date/time' }, { status: 400 })
+        updateData.paidAt = d
+        updateData.createdAt = d
+      }
+
+      if (existing.bookingId) {
+        const bookingUpdate = {}
+        if (customerName !== undefined) bookingUpdate.customerName = String(customerName).trim()
+        if (customerPhone !== undefined && customerPhone !== '—') bookingUpdate.phone = String(customerPhone).trim()
+        if (durationMinutes !== undefined && durationMinutes !== '') {
+          bookingUpdate.durationHours = Number((Number(durationMinutes) / 60).toFixed(2))
+        }
+        if (partnerStarting !== undefined) bookingUpdate.partnerStartedBy = String(partnerStarting || '').trim() || null
+        if (Object.keys(bookingUpdate).length > 0) {
+          await prisma.booking.update({
+            where: { id: existing.bookingId },
+            data: bookingUpdate,
+          })
+        }
+        if (notes !== undefined) {
+          updateData.metadata = String(notes || '').trim() || null
+        }
+      } else {
+        const baseMeta = notes !== undefined ? notes : existing.metadata
+        updateData.metadata = buildUpdatedNotes(baseMeta, {
+          customerName,
+          customerPhone,
+          partnerStarting,
+          label: 'Guest',
+        })
+      }
+
+      updatedRecord = await prisma.payment.update({
+        where: { id },
+        data: updateData,
+      })
+    } else {
+      return NextResponse.json({ error: 'Unsupported transaction type' }, { status: 400 })
+    }
+
+    await createAuditLog({
+      userId: session.user.id,
+      action: 'TURNOVER_TRANSACTION_EDITED',
+      entityType: type,
+      entityId: id,
+      newValues: body,
+      ipAddress,
+      userAgent,
+    })
+
+    return NextResponse.json({ success: true, record: updatedRecord })
+  } catch (error) {
+    console.error('Error editing turnover transaction:', error)
+    return NextResponse.json({ error: error.message || 'Failed to update transaction' }, { status: 500 })
+  }
+}
+
+// ── DELETE: Delete a turnover transaction ─────────────────────────────────────
+export async function DELETE(request) {
+  try {
+    const session = await getServerSession(authOptions)
+    if (!session?.user || !STAFF_ROLES.includes(session.user.role)) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
+
+    const { searchParams } = new URL(request.url)
+    const id = searchParams.get('id')
+    const type = searchParams.get('type')
+
+    if (!id || !type) {
+      return NextResponse.json({ error: 'Transaction id and type are required' }, { status: 400 })
+    }
+
+    if (type === 'TABLE_SESSION') {
+      await prisma.sessionAdjustment.deleteMany({ where: { sessionId: id } })
+      await prisma.gamingSession.delete({ where: { id } })
+    } else if (type === 'POS_SALE') {
+      await prisma.pOSSaleItem.deleteMany({ where: { saleId: id } })
+      await prisma.pOSPayment.deleteMany({ where: { saleId: id } })
+      await prisma.pOSSale.delete({ where: { id } })
+    } else if (type === 'BOOKING_ADVANCE') {
+      await prisma.payment.delete({ where: { id } })
+    } else {
+      return NextResponse.json({ error: 'Unsupported transaction type' }, { status: 400 })
+    }
+
+    const { ipAddress, userAgent } = getRequestMeta(request)
+    await createAuditLog({
+      userId: session.user.id,
+      action: 'TURNOVER_TRANSACTION_DELETED',
+      entityType: type,
+      entityId: id,
+      ipAddress,
+      userAgent,
+    })
+
+    return NextResponse.json({ success: true })
+  } catch (error) {
+    console.error('Error deleting turnover transaction:', error)
+    return NextResponse.json({ error: error.message || 'Failed to delete transaction' }, { status: 500 })
   }
 }

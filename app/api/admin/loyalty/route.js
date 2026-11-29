@@ -9,6 +9,7 @@ import {
   getCustomerHoursBreakdown,
 } from '@/lib/services/loyalty'
 import { logAudit } from '@/lib/services/audit'
+import { getFrameSettings, saveFrameSettings } from '@/lib/services/frame-settings'
 
 const STAFF_ROLES = [
   'SUPER_ADMIN',
@@ -79,8 +80,15 @@ export async function GET() {
       })
     }
 
+    const frameSettings = await getFrameSettings()
+
     return NextResponse.json({
       program,
+      loyaltyWindow: {
+        loyaltyWindowEnabled: Boolean(frameSettings.loyaltyWindowEnabled),
+        loyaltyStartTime: frameSettings.loyaltyStartTime || '12:00',
+        loyaltyEndTime: frameSettings.loyaltyEndTime || '18:00',
+      },
       rules: rules.map((r) => ({
         ...r,
         hoursRequired: Number(r.hoursRequired),
@@ -117,6 +125,23 @@ export async function PATCH(request) {
     }
 
     const body = await request.json()
+
+    if (body.action === 'UPDATE_LOYALTY_WINDOW' || body.loyaltyWindow) {
+      const payload = body.loyaltyWindow || body
+      const saved = await saveFrameSettings({
+        loyaltyWindowEnabled: Boolean(payload.loyaltyWindowEnabled),
+        loyaltyStartTime: String(payload.loyaltyStartTime || '12:00'),
+        loyaltyEndTime: String(payload.loyaltyEndTime || '18:00'),
+      })
+      return NextResponse.json({
+        loyaltyWindow: {
+          loyaltyWindowEnabled: saved.loyaltyWindowEnabled,
+          loyaltyStartTime: saved.loyaltyStartTime,
+          loyaltyEndTime: saved.loyaltyEndTime,
+        },
+      })
+    }
+
     const { id, name, hoursRequired, bonusHours, validForDays, isActive } = body
 
     if (!name || !hoursRequired || !bonusHours) {

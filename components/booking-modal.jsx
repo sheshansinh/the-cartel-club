@@ -32,6 +32,7 @@ export default function BookingModal({ isOpen, onClose, initialTable = null }) {
   const [allDayBookings, setAllDayBookings] = useState([])
   const [loyaltyProfile, setLoyaltyProfile] = useState(null)
   const [loyaltyRules, setLoyaltyRules] = useState([])
+  const [loyaltyWin, setLoyaltyWin] = useState(null)
   const [claimGiftReward, setClaimGiftReward] = useState(true)
   const [settings, setSettings] = useState({
     fullPaymentOnly: true,
@@ -175,6 +176,7 @@ export default function BookingModal({ isOpen, onClose, initialTable = null }) {
           const data = await res.json()
           setLoyaltyProfile(data.profile || null)
           setLoyaltyRules(data.rules || [])
+          setLoyaltyWin(data.loyaltyWindow || null)
           if (data.profile?.phone && !bookingData.phone) {
             setBookingData((prev) => ({
               ...prev,
@@ -285,8 +287,29 @@ export default function BookingModal({ isOpen, onClose, initialTable = null }) {
   const effectivePerHourRate =
     durationHours > 0 ? baseTotalAmount / durationHours : selectedRate
   const availableGiftHours = Number(loyaltyProfile?.rewardBalance || 0)
+  const isSlotInLoyaltyWindow = (() => {
+    if (!loyaltyWin?.loyaltyWindowEnabled) return true
+    const targetHHMM = bookingData.time
+      ? String(bookingData.time).slice(0, 5)
+      : new Date().toLocaleTimeString('en-GB', {
+          timeZone: 'Asia/Kolkata',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        })
+    const toMins = (s) => {
+      const [h, m] = String(s || '').split(':').map(Number)
+      return Number.isNaN(h) || Number.isNaN(m) ? null : h * 60 + m
+    }
+    const sm = toMins(loyaltyWin.loyaltyStartTime || '12:00')
+    const em = toMins(loyaltyWin.loyaltyEndTime || '18:00')
+    const tm = toMins(targetHHMM)
+    if (sm === null || em === null || tm === null) return true
+    return sm <= em ? tm >= sm && tm <= em : tm >= sm || tm <= em
+  })()
+
   const redeemableGiftHours =
-    claimGiftReward && availableGiftHours > 0
+    isSlotInLoyaltyWindow && claimGiftReward && availableGiftHours > 0
       ? Math.min(availableGiftHours, durationHours)
       : 0
   const giftDiscountAmount = Number(
@@ -867,21 +890,27 @@ export default function BookingModal({ isOpen, onClose, initialTable = null }) {
                             </div>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => setClaimGiftReward(!claimGiftReward)}
-                            className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all ${
-                              claimGiftReward
-                                ? 'bg-[#B6F36B] text-[#080A0A] shadow-md'
-                                : 'bg-[#080A0A] text-[#F4F1E8] border border-white/20 hover:border-[#B6F36B]'
-                            }`}
-                          >
-                            {claimGiftReward
-                              ? `✓ Gift Applied (-${
-                                  redeemableGiftHours || availableGiftHours
-                                }h FREE)`
-                              : '🎁 Click to Claim Free Hour'}
-                          </button>
+                          {!isSlotInLoyaltyWindow ? (
+                            <span className="px-3 py-1.5 rounded-xl text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                              ⏰ Free hours valid only {loyaltyWin?.loyaltyStartTime}–{loyaltyWin?.loyaltyEndTime}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setClaimGiftReward(!claimGiftReward)}
+                              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all ${
+                                claimGiftReward
+                                  ? 'bg-[#B6F36B] text-[#080A0A] shadow-md'
+                                  : 'bg-[#080A0A] text-[#F4F1E8] border border-white/20 hover:border-[#B6F36B]'
+                              }`}
+                            >
+                              {claimGiftReward
+                                ? `✓ Gift Applied (-${
+                                    redeemableGiftHours || availableGiftHours
+                                  }h FREE)`
+                                : '🎁 Click to Claim Free Hour'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     ) : (

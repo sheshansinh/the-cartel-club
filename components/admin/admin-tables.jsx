@@ -69,6 +69,18 @@ export default function AdminTables() {
   const [editingTable, setEditingTable] = useState(null)
   const [applyPricingToSameType, setApplyPricingToSameType] = useState(false)
 
+  // Frame Settings state
+  const [frameSettings, setFrameSettings] = useState({
+    poolFrameMins: 20,
+    poolFramePrice: 70,
+    snookerFrameMins: 25,
+    snookerFramePrice: 130,
+    frameGraceMins: 5,
+    frameOvertimeRate: 5,
+    rdPricePerMin: 5,
+  })
+  const [savingFrame, setSavingFrame] = useState(false)
+
   const [formData, setFormData] = useState({
     tableNumber: '',
     name: '',
@@ -88,6 +100,9 @@ export default function AdminTables() {
         throw new Error(data.error || 'Failed to load tables')
       }
       setTables(data.tables || [])
+      if (data.frameSettings) {
+        setFrameSettings(data.frameSettings)
+      }
     } catch (err) {
       toast.error(err.message || 'Could not load tables')
     } finally {
@@ -394,6 +409,36 @@ export default function AdminTables() {
     } catch {
       toast.error('Failed to save table order')
       fetchTables(true)
+    }
+  }
+
+  const handleSaveFrameSettings = async () => {
+    try {
+      setSavingFrame(true)
+      const res = await fetch('/api/admin/tables', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'UPDATE_FRAME_SETTINGS',
+          frameSettings: {
+            poolFrameMins: Number(frameSettings.poolFrameMins || 20),
+            poolFramePrice: Number(frameSettings.poolFramePrice || 70),
+            snookerFrameMins: Number(frameSettings.snookerFrameMins || 25),
+            snookerFramePrice: Number(frameSettings.snookerFramePrice || 130),
+            frameGraceMins: Number(frameSettings.frameGraceMins ?? 5),
+            frameOvertimeRate: Number(frameSettings.frameOvertimeRate ?? 5),
+            rdPricePerMin: Number(frameSettings.rdPricePerMin ?? 5),
+          },
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to save frame settings')
+      if (data.frameSettings) setFrameSettings(data.frameSettings)
+      toast.success('🎱 Frame Settings saved!')
+    } catch (err) {
+      toast.error(err.message || 'Failed to save frame settings')
+    } finally {
+      setSavingFrame(false)
     }
   }
 
@@ -906,6 +951,179 @@ export default function AdminTables() {
               </TableBody>
             </Table>
           )}
+        </CardContent>
+      </Card>
+
+      {/* 🎱 Box 1: Frame Settings (Under Tables) */}
+      <Card className="bg-[#111615] border-[#B6F36B]/25">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8] flex items-center gap-2">
+                <span>🎱 Frame Settings</span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  No offers / 5+1
+                </span>
+              </h2>
+              <p className="text-xs text-[#929B95] mt-0.5">
+                Frame time, price &amp; overtime billing
+              </p>
+            </div>
+            <Button
+              onClick={handleSaveFrameSettings}
+              disabled={savingFrame}
+              className="bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-[#080A0A] font-semibold text-xs h-9 px-4 shrink-0"
+            >
+              {savingFrame ? 'Saving...' : 'Save Frame Settings'}
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            <div>
+              <label className="text-[11px] font-medium text-[#929B95] block mb-1">
+                Pool — Frame Time (min)
+              </label>
+              <Input
+                type="number"
+                min="1"
+                value={frameSettings.poolFrameMins}
+                onChange={(e) =>
+                  setFrameSettings((prev) => ({ ...prev, poolFrameMins: e.target.value }))
+                }
+                className="bg-[#080A0A] border-white/15 text-sm font-mono font-bold text-[#F4F1E8]"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-medium text-[#929B95] block mb-1">
+                Pool — Frame Price (₹)
+              </label>
+              <Input
+                type="number"
+                min="0"
+                value={frameSettings.poolFramePrice}
+                onChange={(e) =>
+                  setFrameSettings((prev) => ({ ...prev, poolFramePrice: e.target.value }))
+                }
+                className="bg-[#080A0A] border-white/15 text-sm font-mono font-bold text-[#B6F36B]"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-medium text-[#929B95] block mb-1">
+                Snooker — Frame Time (min)
+              </label>
+              <Input
+                type="number"
+                min="1"
+                value={frameSettings.snookerFrameMins}
+                onChange={(e) =>
+                  setFrameSettings((prev) => ({ ...prev, snookerFrameMins: e.target.value }))
+                }
+                className="bg-[#080A0A] border-white/15 text-sm font-mono font-bold text-[#F4F1E8]"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-medium text-[#929B95] block mb-1">
+                Snooker — Frame Price (₹)
+              </label>
+              <Input
+                type="number"
+                min="0"
+                value={frameSettings.snookerFramePrice}
+                onChange={(e) =>
+                  setFrameSettings((prev) => ({ ...prev, snookerFramePrice: e.target.value }))
+                }
+                className="bg-[#080A0A] border-white/15 text-sm font-mono font-bold text-[#D6B36A]"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-medium text-[#929B95] block mb-1">
+                Grace after frame ends (min)
+              </label>
+              <Input
+                type="number"
+                min="0"
+                value={frameSettings.frameGraceMins}
+                onChange={(e) =>
+                  setFrameSettings((prev) => ({ ...prev, frameGraceMins: e.target.value }))
+                }
+                className="bg-[#080A0A] border-white/15 text-sm font-mono font-bold text-[#F4F1E8]"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-medium text-[#929B95] block mb-1">
+                Overtime charge (₹ per min)
+              </label>
+              <Input
+                type="number"
+                min="0"
+                value={frameSettings.frameOvertimeRate}
+                onChange={(e) =>
+                  setFrameSettings((prev) => ({ ...prev, frameOvertimeRate: e.target.value }))
+                }
+                className="bg-[#080A0A] border-white/15 text-sm font-mono font-bold text-amber-400"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-1 text-[11px] text-[#929B95]">
+            <span className="px-2.5 py-1 rounded-lg bg-[#080A0A] border border-white/10">
+              🎱 Pool Frame — <strong className="text-[#F4F1E8]">{frameSettings.poolFrameMins} min · ₹{frameSettings.poolFramePrice}</strong> (+₹{frameSettings.frameOvertimeRate}/min after {frameSettings.frameGraceMins} min grace)
+            </span>
+            <span className="px-2.5 py-1 rounded-lg bg-[#080A0A] border border-white/10">
+              🎱 Snooker Frame — <strong className="text-[#F4F1E8]">{frameSettings.snookerFrameMins} min · ₹{frameSettings.snookerFramePrice}</strong> (+₹{frameSettings.frameOvertimeRate}/min after {frameSettings.frameGraceMins} min grace)
+            </span>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* 🎯 Box 2: Snooker RD Settings (Separate Box Under Tables) */}
+      <Card className="bg-[#111615] border-pink-500/25">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8] flex items-center gap-2">
+                <span>🎯 Snooker RD Settings</span>
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-300 border border-pink-500/30">
+                  Snooker Only • No offers / 5+1
+                </span>
+              </h2>
+              <p className="text-xs text-[#929B95] mt-0.5">
+                Live per-minute billing rate for Snooker RD mode
+              </p>
+            </div>
+            <Button
+              onClick={handleSaveFrameSettings}
+              disabled={savingFrame}
+              className="bg-pink-500 hover:bg-pink-600 text-white font-semibold text-xs h-9 px-4 shrink-0"
+            >
+              {savingFrame ? 'Saving...' : 'Save RD Settings'}
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+            <div>
+              <label className="text-[11px] font-medium text-pink-300 block mb-1">
+                RD — Price (₹ per minute)
+              </label>
+              <Input
+                type="number"
+                min="0"
+                value={frameSettings.rdPricePerMin ?? 5}
+                onChange={(e) =>
+                  setFrameSettings((prev) => ({ ...prev, rdPricePerMin: e.target.value }))
+                }
+                className="bg-[#080A0A] border-pink-500/30 text-sm font-mono font-bold text-pink-300"
+              />
+            </div>
+            <div className="sm:col-span-2 text-xs text-[#929B95] p-2.5 rounded-lg bg-[#080A0A] border border-white/10">
+              🎯 Snooker RD Mode — <strong className="text-pink-300">₹{frameSettings.rdPricePerMin ?? 5} per minute</strong> (live counter, no offers / no 1h free reward)
+            </div>
+          </div>
         </CardContent>
       </Card>
     </div>

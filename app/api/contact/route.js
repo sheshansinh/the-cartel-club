@@ -1,5 +1,16 @@
 import { NextResponse } from 'next/server'
 import prisma from '@/lib/prisma'
+import { getContactSettings } from '@/lib/services/contact-settings'
+
+export async function GET() {
+  try {
+    const contactInfo = await getContactSettings()
+    return NextResponse.json({ contactInfo })
+  } catch (error) {
+    console.error('Error fetching contact info:', error)
+    return NextResponse.json({ error: 'Failed to load contact info' }, { status: 500 })
+  }
+}
 
 export async function POST(request) {
   try {

@@ -11,10 +11,14 @@ import { getRequestMeta } from '@/lib/services/audit'
 
 const POS_ROLES = [
   'SUPER_ADMIN',
+  'CO_FOUNDER',
   'BUSINESS_OWNER',
   'MANAGER',
   'CASHIER',
   'RECEPTIONIST',
+  'INVENTORY_MANAGER',
+  'ACCOUNTANT',
+  'SUPPORT_AGENT',
 ]
 
 export async function GET() {
@@ -59,7 +63,14 @@ export async function GET() {
           user: { select: { id: true, name: true, email: true } },
         },
       }),
-      prisma.businessSettings.findFirst(),
+      prisma.businessSettings.findFirst({
+        select: {
+          businessName: true,
+          phone: true,
+          address: true,
+          taxRate: true,
+        },
+      }),
     ])
 
     const products = productsRaw.map(serializeProduct)
@@ -110,14 +121,25 @@ export async function POST(request) {
     const body = await request.json()
     const { ipAddress, userAgent } = getRequestMeta(request)
 
+    const cleanWalkInName = String(body.walkInName || '').trim()
+    const baseNotes = String(body.notes || '').trim()
+    const combinedNotes = [
+      cleanWalkInName && !body.customerId ? `Counter Customer: ${cleanWalkInName}` : null,
+      baseNotes || null,
+    ]
+      .filter(Boolean)
+      .join(' | ') || null
+
     const sale = await createPOSSale({
-      items: body.items,
+      items: body.items || [],
+      otherItemNote: String(body.otherItemNote || '').trim(),
+      otherItemAmount: Number(body.otherItemAmount || 0),
       customerId: body.customerId || null,
       discountAmount: body.discountAmount || 0,
       taxRate: body.taxRate || 0,
       paymentMethod: body.paymentMethod || 'CASH',
       payments: body.payments || null,
-      notes: body.notes || null,
+      notes: combinedNotes,
       staffUserId: session.user.id,
       ipAddress,
       userAgent,

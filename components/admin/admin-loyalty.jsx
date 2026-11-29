@@ -15,6 +15,7 @@ import {
   Loader2,
   X,
   CheckCircle2,
+  Clock,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -30,6 +31,12 @@ export default function AdminLoyalty() {
   const [rules, setRules] = useState([])
   const [ledger, setLedger] = useState([])
   const [customers, setCustomers] = useState([])
+  const [loyaltyWindow, setLoyaltyWindow] = useState({
+    loyaltyWindowEnabled: false,
+    loyaltyStartTime: '12:00',
+    loyaltyEndTime: '18:00',
+  })
+  const [savingWindow, setSavingWindow] = useState(false)
 
   // Modals
   const [ruleModal, setRuleModal] = useState(null)
@@ -62,6 +69,9 @@ export default function AdminLoyalty() {
       setRules(data.rules || [])
       setLedger(data.ledger || [])
       setCustomers(data.customers || [])
+      if (data.loyaltyWindow) {
+        setLoyaltyWindow(data.loyaltyWindow)
+      }
     } catch (err) {
       console.error('Error loading admin loyalty:', err)
       toast.error('Failed to load loyalty data')
@@ -125,6 +135,28 @@ export default function AdminLoyalty() {
       toast.error('Failed to save milestone rule')
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  const handleSaveLoyaltyWindow = async () => {
+    try {
+      setSavingWindow(true)
+      const res = await fetch('/api/admin/loyalty', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'UPDATE_LOYALTY_WINDOW',
+          loyaltyWindow,
+        }),
+      })
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to save time window')
+      if (data.loyaltyWindow) setLoyaltyWindow(data.loyaltyWindow)
+      toast.success('⏰ Loyalty & Rewards time window saved!')
+    } catch (err) {
+      toast.error(err.message || 'Failed to save time window')
+    } finally {
+      setSavingWindow(false)
     }
   }
 
@@ -212,6 +244,99 @@ export default function AdminLoyalty() {
           </Button>
         </div>
       </div>
+
+      {/* Loyalty & Rewards Applicable Time Window Card */}
+      <Card className="bg-[#111615] border-[#B6F36B]/25">
+        <CardContent className="p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div>
+              <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8] flex items-center gap-2">
+                <Clock className="w-5 h-5 text-[#B6F36B]" />
+                <span>Loyalty &amp; Rewards Applicable Time Window</span>
+              </h2>
+              <p className="text-xs text-[#929B95] mt-0.5">
+                Online customers only get their 1-hour free reward option during this time window. On the Admin Portal, staff still have the choice to grant or skip it anytime.
+              </p>
+            </div>
+            <Button
+              onClick={handleSaveLoyaltyWindow}
+              disabled={savingWindow}
+              className="bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-[#080A0A] font-semibold text-xs h-9 px-4 shrink-0"
+            >
+              {savingWindow ? 'Saving...' : 'Save Time Window'}
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
+            <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#080A0A] border border-white/15 cursor-pointer h-10">
+              <input
+                type="checkbox"
+                checked={Boolean(loyaltyWindow.loyaltyWindowEnabled)}
+                onChange={(e) =>
+                  setLoyaltyWindow((prev) => ({
+                    ...prev,
+                    loyaltyWindowEnabled: e.target.checked,
+                  }))
+                }
+                className="rounded border-[#B6F36B] bg-[#111615] text-[#B6F36B]"
+              />
+              <span className="text-xs font-semibold text-[#F4F1E8]">
+                Enable Time Restriction
+              </span>
+            </label>
+
+            <div>
+              <label className="text-[11px] font-medium text-[#929B95] block mb-1">
+                From Time (Start)
+              </label>
+              <Input
+                type="time"
+                value={loyaltyWindow.loyaltyStartTime}
+                onChange={(e) =>
+                  setLoyaltyWindow((prev) => ({
+                    ...prev,
+                    loyaltyStartTime: e.target.value,
+                  }))
+                }
+                disabled={!loyaltyWindow.loyaltyWindowEnabled}
+                className="bg-[#080A0A] border-white/15 text-sm font-mono font-bold text-[#B6F36B] h-10"
+              />
+            </div>
+
+            <div>
+              <label className="text-[11px] font-medium text-[#929B95] block mb-1">
+                To Time (End)
+              </label>
+              <Input
+                type="time"
+                value={loyaltyWindow.loyaltyEndTime}
+                onChange={(e) =>
+                  setLoyaltyWindow((prev) => ({
+                    ...prev,
+                    loyaltyEndTime: e.target.value,
+                  }))
+                }
+                disabled={!loyaltyWindow.loyaltyWindowEnabled}
+                className="bg-[#080A0A] border-white/15 text-sm font-mono font-bold text-[#D6B36A] h-10"
+              />
+            </div>
+          </div>
+
+          <div className="text-[11px] text-[#929B95]">
+            {loyaltyWindow.loyaltyWindowEnabled ? (
+              <span className="text-[#B6F36B]">
+                ⏰ Active: Customers can only redeem free loyalty hours between{' '}
+                <strong>{loyaltyWindow.loyaltyStartTime}</strong> and{' '}
+                <strong>{loyaltyWindow.loyaltyEndTime}</strong>. Outside these hours, only Admin can choose to apply 1h free.
+              </span>
+            ) : (
+              <span>
+                Currently unrestricted — customers can redeem free loyalty hours at any time of day.
+              </span>
+            )}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Active Milestone Rules */}
       <Card className="bg-[#111615] border-white/10">

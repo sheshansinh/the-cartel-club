@@ -18,7 +18,7 @@ export default function GalleryPage() {
     const fetchImages = async () => {
       setLoading(true)
       try {
-        const response = await fetch(`/api/gallery?category=${selectedCategory}`)
+        const response = await fetch(`/api/gallery?category=${selectedCategory}`, { cache: 'no-store' })
         const data = await response.json()
         setImages(data.images || [])
       } catch (error) {

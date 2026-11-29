@@ -3,6 +3,8 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { logAudit, getRequestMeta } from '@/lib/services/audit'
+import { mergeCustomerProfiles } from '@/lib/services/session'
+import { getCustomerHoursBreakdown } from '@/lib/services/loyalty'
 
 /**
  * GET /api/profile
@@ -37,35 +39,108 @@ export async function GET() {
       create: { userId: user.id },
     })
 
-    const [totalBookings, upcomingBookings, completedBookings, unreadNotifications] =
-      await Promise.all([
-        prisma.booking.count({ where: { customerId: customerProfile.id } }),
-        prisma.booking.count({
-          where: {
-            customerId: customerProfile.id,
-            status: { in: ['PENDING_PAYMENT', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'] },
-          },
-        }),
-        prisma.booking.count({
-          where: {
-            customerId: customerProfile.id,
-            status: 'COMPLETED',
-          },
-        }),
-        prisma.notification.count({
-          where: {
-            userId: user.id,
-            isRead: false,
-          },
-        }),
-      ])
+    const [
+      totalBookings,
+      upcomingBookings,
+      completedBookings,
+      unreadNotifications,
+      recentSessions,
+      recentPurchases,
+      hoursBreakdown,
+      loyaltyRules,
+    ] = await Promise.all([
+      prisma.booking.count({ where: { customerId: customerProfile.id } }),
+      prisma.booking.count({
+        where: {
+          customerId: customerProfile.id,
+          status: { in: ['PENDING_PAYMENT', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'] },
+        },
+      }),
+      prisma.booking.count({
+        where: {
+          customerId: customerProfile.id,
+          status: 'COMPLETED',
+        },
+      }),
+      prisma.notification.count({
+        where: {
+          userId: user.id,
+          isRead: false,
+        },
+      }),
+      prisma.gamingSession.findMany({
+        where: { customerId: customerProfile.id },
+        orderBy: { startTime: 'desc' },
+        take: 25,
+        include: {
+          table: { select: { name: true, tableNumber: true } },
+        },
+      }),
+      prisma.pOSSale.findMany({
+        where: { customerId: customerProfile.id, voidedAt: null },
+        orderBy: { saleDate: 'desc' },
+        take: 25,
+        include: {
+          items: { include: { product: { select: { name: true } } } },
+        },
+      }),
+      getCustomerHoursBreakdown(customerProfile.id),
+      prisma.loyaltyProgram.findMany({
+        where: { isActive: true },
+        orderBy: { hoursRequired: 'asc' },
+      }),
+    ])
+
+    const formattedSessions = recentSessions.map((s) => ({
+      id: s.id,
+      sessionRef: s.sessionRef,
+      sessionType: s.sessionType,
+      status: s.status,
+      tableName: s.table?.name || `Table ${s.table?.tableNumber || ''}`,
+      startTime: s.startTime,
+      endTime: s.endTime,
+      actualDuration: Number(s.actualDuration || 0),
+      finalAmount: Number(s.finalAmount || s.totalCharge || 0),
+      paymentStatus: s.paymentStatus,
+      paymentMethod: s.paymentMethod,
+      partnerStartedBy: s.partnerStartedBy,
+    }))
+
+    const formattedPurchases = recentPurchases.map((p) => ({
+      id: p.id,
+      saleRef: p.saleRef,
+      saleDate: p.saleDate,
+      totalAmount: Number(p.totalAmount || 0),
+      paymentMethod: p.paymentMethod,
+      paymentStatus: p.paymentStatus,
+      items: (p.items || []).map((it) => ({
+        name: it.product?.name || 'Item',
+        quantity: Number(it.quantity || 1),
+        totalPrice: Number(it.totalPrice || 0),
+      })),
+    }))
+
+    const milestones = loyaltyRules.map((r) => {
+      const req = Number(r.hoursRequired || 5)
+      const cycleHrs = Number(hoursBreakdown.milestoneCycleHours || 0)
+      return {
+        id: r.id,
+        name: r.name,
+        hoursRequired: req,
+        bonusHours: Number(r.bonusHours || 0),
+        completed: cycleHrs >= req,
+        progressPct: Math.min(100, Math.round((cycleHrs / Math.max(1, req)) * 100)),
+        remainingHours: Math.max(0, Number((req - cycleHrs).toFixed(2))),
+      }
+    })
 
     return NextResponse.json({
       user,
       profile: {
         ...customerProfile,
-        totalPlayingHours: Number(customerProfile.totalPlayingHours),
-        lifetimeSpending: Number(customerProfile.lifetimeSpending),
+        totalPlayingHours: hoursBreakdown.lifetimeTotalHours,
+        milestoneCycleHours: hoursBreakdown.milestoneCycleHours,
+        lifetimeSpending: hoursBreakdown.lifetimeSpending,
         rewardBalance: Number(customerProfile.rewardBalance),
       },
       stats: {
@@ -73,7 +148,12 @@ export async function GET() {
         upcomingBookings,
         completedBookings,
         unreadNotifications,
+        totalSessions: recentSessions.length,
+        totalPurchases: recentPurchases.length,
       },
+      recentSessions: formattedSessions,
+      recentPurchases: formattedPurchases,
+      milestones,
     })
   } catch (error) {
     console.error('Error fetching profile:', error)
@@ -115,7 +195,7 @@ export async function PATCH(request) {
       cleanedPhone = digitsOnly.length === 10 ? digitsOnly : null
     }
 
-    const [updatedUser, updatedProfile] = await prisma.$transaction([
+    const [updatedUser, myProfile] = await prisma.$transaction([
       prisma.user.update({
         where: { id: session.user.id },
         data: {
@@ -132,18 +212,37 @@ export async function PATCH(request) {
       }),
       prisma.customerProfile.upsert({
         where: { userId: session.user.id },
-        update: {
-          ...(cleanedPhone !== undefined
-            ? { phone: cleanedPhone, phoneVerified: false }
-            : {}),
-        },
+        update: {},
         create: {
           userId: session.user.id,
-          phone: cleanedPhone ?? null,
+          phone: null,
           phoneVerified: false,
         },
       }),
     ])
+
+    let finalProfile = myProfile
+    if (cleanedPhone !== undefined) {
+      // Check if a walk-in profile already owns this phone number and merge it into this account
+      const existingPhoneOwner = cleanedPhone
+        ? await prisma.customerProfile.findFirst({
+            where: {
+              id: { not: myProfile.id },
+              OR: [{ phone: cleanedPhone }, { phone: { endsWith: cleanedPhone } }],
+            },
+          })
+        : null
+
+      if (existingPhoneOwner) {
+        await mergeCustomerProfiles(existingPhoneOwner.id, myProfile.id)
+      }
+
+      finalProfile = await prisma.customerProfile.update({
+        where: { id: myProfile.id },
+        data: { phone: cleanedPhone, phoneVerified: false },
+      })
+    }
+    const updatedProfile = finalProfile
 
     await logAudit({
       userId: session.user.id,

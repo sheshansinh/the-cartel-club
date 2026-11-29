@@ -9,6 +9,10 @@ import {
   getCustomerHoursBreakdown,
 } from '@/lib/services/loyalty'
 import { syncCustomerStatsAndLoyalty } from '@/lib/services/session'
+import {
+  getFrameSettings,
+  isTimeWithinLoyaltyWindow,
+} from '@/lib/services/frame-settings'
 
 /**
  * GET /api/rewards
@@ -175,7 +179,21 @@ export async function GET(request) {
         ? `GIFT-${playerCleanTag || 'VIP'}-${rewardBalance}HR-FREE`
         : null
 
+    const frameSettings = await getFrameSettings()
+    const nowIst = new Date().toLocaleTimeString('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+
     return NextResponse.json({
+      loyaltyWindow: {
+        loyaltyWindowEnabled: Boolean(frameSettings.loyaltyWindowEnabled),
+        loyaltyStartTime: frameSettings.loyaltyStartTime || '12:00',
+        loyaltyEndTime: frameSettings.loyaltyEndTime || '18:00',
+        isCurrentlyOpen: isTimeWithinLoyaltyWindow(nowIst, frameSettings),
+      },
       profile: {
         id: profile.id,
         name: targetProfile.user?.name || cleanName || 'Member',

@@ -24,6 +24,10 @@ import AdminExpenses from '@/components/admin/admin-expenses'
 import AdminFinance from '@/components/admin/admin-finance'
 import AdminEmployees from '@/components/admin/admin-employees'
 import AdminAssets from '@/components/admin/admin-assets'
+import AdminGallery from '@/components/admin/admin-gallery'
+import AdminContact from '@/components/admin/admin-contact'
+import AdminAbout from '@/components/admin/admin-about'
+import AdminFooter from '@/components/admin/admin-footer'
 import AdminTickets from '@/components/admin/admin-tickets'
 import ComingSoon from '@/components/admin/coming-soon'
 
@@ -81,6 +85,10 @@ export default function AdminShell({ user, initialSection = 'dashboard' }) {
             <TabsContent value="finance" className="mt-0"><AdminFinance /></TabsContent>
             <TabsContent value="employees" className="mt-0"><AdminEmployees /></TabsContent>
             <TabsContent value="assets" className="mt-0"><AdminAssets /></TabsContent>
+            <TabsContent value="gallery" className="mt-0"><AdminGallery /></TabsContent>
+            <TabsContent value="contact" className="mt-0"><AdminContact /></TabsContent>
+            <TabsContent value="about" className="mt-0"><AdminAbout /></TabsContent>
+            <TabsContent value="footer" className="mt-0"><AdminFooter /></TabsContent>
             <TabsContent value="tickets" className="mt-0"><AdminTickets /></TabsContent>
             <TabsContent value="notifications" className="mt-0"><ComingSoon title="Notifications" phase={7} /></TabsContent>
             <TabsContent value="audit" className="mt-0"><ComingSoon title="Audit Logs" phase={7} /></TabsContent>

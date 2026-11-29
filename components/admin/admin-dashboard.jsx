@@ -44,6 +44,7 @@ import {
   Volume2,
   VolumeX,
   Bell,
+  ShoppingBag,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -240,6 +241,39 @@ export default function AdminDashboard() {
   const [walkInPartnerStarting, setWalkInPartnerStarting] = useState('')
   const [walkInType, setWalkInType] = useState('WALK_IN') // 'WALK_IN' (Pending) | 'ONLINE_PAID' (Paid)
   const [applyFreeReward, setApplyFreeReward] = useState(true)
+  const [walkInIsFrameMode, setWalkInIsFrameMode] = useState(false)
+  const [walkInSnookerGame, setWalkInSnookerGame] = useState('REGULAR') // 'REGULAR' | 'RD' | 'EXTRA_GAME'
+
+  // Quick Walk-in Point of Sale modal (for extras without a table bill)
+  const [quickPosOpen, setQuickPosOpen] = useState(false)
+  const [quickPosCustomerNote, setQuickPosCustomerNote] = useState('')
+  const [quickPosCart, setQuickPosCart] = useState({}) // { [productId]: qty }
+  const [quickPosOtherNote, setQuickPosOtherNote] = useState('')
+  const [quickPosOtherAmount, setQuickPosOtherAmount] = useState('0')
+  const [quickPosPaymentMethod, setQuickPosPaymentMethod] = useState('CASH')
+  const [quickPosSubmitting, setQuickPosSubmitting] = useState(false)
+
+  const openQuickPosModal = () => {
+    setQuickPosCustomerNote('')
+    setQuickPosCart({})
+    setQuickPosOtherNote('')
+    setQuickPosOtherAmount('0')
+    setQuickPosPaymentMethod('CASH')
+    setQuickPosOpen(true)
+  }
+
+  const updateQuickPosQty = (productId, delta, maxStock = 9999) => {
+    setQuickPosCart((prev) => {
+      const cur = Number(prev[productId] || 0)
+      const next = Math.max(0, Math.min(maxStock, cur + delta))
+      if (next === 0) {
+        const copy = { ...prev }
+        delete copy[productId]
+        return copy
+      }
+      return { ...prev, [productId]: next }
+    })
+  }
 
   // Inline editor for modifying an active session's Duration & Table Price
   const [editingActiveSession, setEditingActiveSession] = useState(false)
@@ -471,8 +505,52 @@ export default function AdminDashboard() {
   const stats = data?.stats ?? {}
   const recent = data?.recentBookings ?? []
   const recentPast = data?.recentPastSessions ?? []
+  const recentPosSales = data?.recentPosSales ?? []
   const tables = data?.tables ?? []
   const products = data?.products ?? []
+  const quickPosProductsTotal = products.reduce((sum, p) => {
+    const qty = Number(quickPosCart[p.id] || 0)
+    return sum + qty * Number(p.sellingPrice || 0)
+  }, 0)
+  const quickPosOtherNum = Math.max(0, Number(quickPosOtherAmount || 0) || 0)
+  const quickPosTotal = Number((quickPosProductsTotal + quickPosOtherNum).toFixed(2))
+
+  const handleSubmitQuickPos = async (e) => {
+    if (e) e.preventDefault()
+    if (quickPosTotal <= 0) {
+      toast.error('Add at least one item or custom amount')
+      return
+    }
+    try {
+      setQuickPosSubmitting(true)
+      const items = Object.entries(quickPosCart)
+        .filter(([, qty]) => Number(qty) > 0)
+        .map(([productId, quantity]) => ({ productId, quantity: Number(quantity) }))
+
+      const res = await fetch('/api/admin/dashboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'CREATE_WALKIN_POS_SALE',
+          customerNote: quickPosCustomerNote.trim(),
+          items,
+          otherItemNote: quickPosOtherNote.trim(),
+          otherItemAmount: quickPosOtherNum,
+          paymentMethod: quickPosPaymentMethod,
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Failed to add sale')
+
+      toast.success(`🛒 Sale added to Today's Total, Inventory & Turnover (₹${quickPosTotal})!`)
+      setQuickPosOpen(false)
+      await fetchDashboard(true)
+    } catch (err) {
+      toast.error(err.message || 'Failed to record sale')
+    } finally {
+      setQuickPosSubmitting(false)
+    }
+  }
   const categories = data?.categories ?? []
   const savedClients = data?.savedClients ?? []
   const loyaltyRules = data?.loyaltyRules ?? []
@@ -513,10 +591,14 @@ export default function AdminDashboard() {
       : null) ||
     null
 
+  const isNoOfferMode =
+    walkInIsFrameMode ||
+    walkInSnookerGame === 'RD' ||
+    walkInSnookerGame === 'EXTRA_GAME'
   const availableRewardHours = Number(matchedClientByPhone?.rewardBalance || 0)
   const plannedWalkInHours = Math.max(0.1, Number(walkInDuration || 1))
   const redeemableHoursNow =
-    applyFreeReward && availableRewardHours > 0
+    !isNoOfferMode && applyFreeReward && availableRewardHours > 0
       ? Math.min(availableRewardHours, plannedWalkInHours)
       : 0
 
@@ -818,6 +900,7 @@ export default function AdminDashboard() {
   }
 
   const handleDurationChange = (newDurStr, tableObj = selectedTable) => {
+    setWalkInIsFrameMode(false)
     setWalkInDuration(newDurStr)
     const numDur = Number(newDurStr)
     if (!Number.isNaN(numDur) && numDur > 0) {
@@ -850,6 +933,8 @@ export default function AdminDashboard() {
     setWalkInPrice(String(defaultTier?.price ?? Number(table.hourlyRate || 200)))
     setWalkInType('WALK_IN')
     setApplyFreeReward(true)
+    setWalkInIsFrameMode(false)
+    setWalkInSnookerGame('REGULAR')
     setEditingActiveSession(false)
     if (table.activeSession) {
       setEditSessionDuration(String(table.activeSession.durationHours || 1))
@@ -1003,6 +1088,28 @@ export default function AdminDashboard() {
           durationHours: Number(walkInDuration || 1),
           customTablePrice: parsedCustomPrice,
           redeemRewardHours: redeemableHoursNow,
+          isFrameMode: walkInIsFrameMode,
+          snookerGameMode:
+            String(selectedTable?.type).toUpperCase() === 'SNOOKER'
+              ? walkInSnookerGame
+              : 'REGULAR',
+          rdRate: Number(data?.frameSettings?.rdPricePerMin ?? 5),
+          frameConfig: walkInIsFrameMode
+            ? {
+                frameMins:
+                  String(selectedTable?.type).toUpperCase() === 'SNOOKER'
+                    ? Number(data?.frameSettings?.snookerFrameMins ?? 25)
+                    : Number(data?.frameSettings?.poolFrameMins ?? 20),
+                framePrice:
+                  walkInPrice !== '' && !Number.isNaN(Number(walkInPrice))
+                    ? Number(walkInPrice)
+                    : String(selectedTable?.type).toUpperCase() === 'SNOOKER'
+                    ? Number(data?.frameSettings?.snookerFramePrice ?? 130)
+                    : Number(data?.frameSettings?.poolFramePrice ?? 70),
+                graceMins: Number(data?.frameSettings?.frameGraceMins ?? 5),
+                overtimeRate: Number(data?.frameSettings?.frameOvertimeRate ?? 5),
+              }
+            : null,
           isPrepaid: walkInType === 'ONLINE_PAID',
           partnerStartedBy: walkInPartnerStarting || null,
         }),
@@ -1282,6 +1389,13 @@ export default function AdminDashboard() {
             </div>
           )}
           <Button
+            onClick={openQuickPosModal}
+            className="bg-[#D6B36A] hover:bg-[#D6B36A]/90 text-black font-semibold shadow-lg shadow-[#D6B36A]/20"
+          >
+            <ShoppingBag className="w-4 h-4 mr-1.5" />
+            Point of Sale
+          </Button>
+          <Button
             onClick={() => openEntryModal('FUTURE')}
             className="bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-black font-semibold shadow-lg shadow-[#B6F36B]/20"
           >
@@ -1346,6 +1460,14 @@ export default function AdminDashboard() {
             </h2>
           </div>
           <div className="flex items-center gap-3 text-xs text-[#929B95] flex-wrap">
+            <button
+              type="button"
+              onClick={openQuickPosModal}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-[#D6B36A] hover:bg-[#D6B36A]/90 text-black shadow-sm shadow-[#D6B36A]/20 transition-all"
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              Point of Sale
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -2137,6 +2259,40 @@ export default function AdminDashboard() {
               ))}
             </div>
           )}
+
+          {recentPosSales.length > 0 && (
+            <div className="pt-4 mt-4 border-t border-white/10 space-y-2.5">
+              <div className="text-xs font-semibold uppercase tracking-wider text-[#D6B36A] flex items-center gap-1.5">
+                <ShoppingBag className="w-3.5 h-3.5" />
+                Recent Counter Point of Sale ({recentPosSales.length})
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {recentPosSales.map((pos) => (
+                  <div
+                    key={pos.id}
+                    className="p-3 bg-[#080A0A] rounded-lg border border-white/5 space-y-1"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-medium text-[#F4F1E8] text-sm">
+                        {pos.customerName}
+                      </span>
+                      <span className="font-bold text-[#D6B36A] text-sm">
+                        ₹{pos.totalAmount}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-[#929B95]">
+                      <span className="truncate max-w-[220px]" title={pos.itemsSummary}>
+                        {pos.itemsSummary}
+                      </span>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                        PAID ({pos.paymentMethod})
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -2429,53 +2585,82 @@ export default function AdminDashboard() {
                             Number(t.durationHours) - Number(walkInDuration)
                           ) < 0.001
                       )
+                      const fs = data?.frameSettings || {}
+                      const isSnooker = String(selectedTable?.type).toUpperCase() === 'SNOOKER'
+                      const fMins = isSnooker ? Number(fs.snookerFrameMins ?? 25) : Number(fs.poolFrameMins ?? 20)
+                      const fPrice = isSnooker ? Number(fs.snookerFramePrice ?? 130) : Number(fs.poolFramePrice ?? 70)
+                      const fGrace = Number(fs.frameGraceMins ?? 5)
+                      const fOvertime = Number(fs.frameOvertimeRate ?? 5)
+
                       return (
-                        <div className="flex items-center gap-2">
-                          <select
-                            value={
-                              hasMatchingPreset ? String(walkInDuration) : 'custom'
-                            }
-                            onChange={(e) => {
-                              if (e.target.value !== 'custom') {
-                                handleDurationChange(
-                                  e.target.value,
-                                  selectedTable
-                                )
+                        <div className="space-y-1.5">
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={
+                                walkInIsFrameMode
+                                  ? 'FRAME'
+                                  : hasMatchingPreset
+                                  ? String(walkInDuration)
+                                  : 'custom'
                               }
-                            }}
-                            className="flex-1 h-10 rounded-md bg-[#111615] border border-white/20 px-2.5 text-sm text-[#F4F1E8]"
-                          >
-                            {tableTiers.map((tier) => (
-                              <option
-                                key={tier.durationHours}
-                                value={String(tier.durationHours)}
-                              >
-                                {Number(tier.durationHours) === 1
-                                  ? '1 Hour'
-                                  : `${tier.durationHours} Hours`}{' '}
-                                (₹{tier.price})
+                              onChange={(e) => {
+                                if (e.target.value === 'FRAME') {
+                                  setWalkInIsFrameMode(true)
+                                  setWalkInDuration(String(Number((fMins / 60).toFixed(4))))
+                                  setWalkInPrice(String(fPrice))
+                                } else if (e.target.value !== 'custom') {
+                                  handleDurationChange(
+                                    e.target.value,
+                                    selectedTable
+                                  )
+                                } else {
+                                  setWalkInIsFrameMode(false)
+                                }
+                              }}
+                              className="flex-1 min-w-0 h-10 rounded-md bg-[#111615] border border-white/20 px-2.5 text-sm text-[#F4F1E8]"
+                            >
+                              <option value="FRAME">
+                                🎱 Frame — {fMins} min · ₹{fPrice} (+₹{fOvertime}/min after {fGrace} min grace) (no offers / 5+1)
                               </option>
-                            ))}
-                            <option value="custom">Custom Duration...</option>
-                          </select>
-                          <div className="relative w-24">
-                            <Input
-                              type="number"
-                              step="0.25"
-                              min="0.25"
-                              value={walkInDuration}
-                              onChange={(e) =>
-                                handleDurationChange(
-                                  e.target.value,
-                                  selectedTable
-                                )
-                              }
-                              className="h-10 pr-7 bg-[#111615] border-white/20 text-sm font-bold text-[#B6F36B]"
-                            />
-                            <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[#929B95]">
-                              hr
-                            </span>
+                              {tableTiers.map((tier) => (
+                                <option
+                                  key={tier.durationHours}
+                                  value={String(tier.durationHours)}
+                                >
+                                  {Number(tier.durationHours) === 1
+                                    ? '1 Hour'
+                                    : `${tier.durationHours} Hours`}{' '}
+                                  (₹{tier.price})
+                                </option>
+                              ))}
+                              <option value="custom">Custom Duration...</option>
+                            </select>
+                            {!walkInIsFrameMode && (
+                              <div className="relative w-24 shrink-0">
+                                <Input
+                                  type="number"
+                                  step="0.25"
+                                  min="0.25"
+                                  value={walkInDuration}
+                                  onChange={(e) =>
+                                    handleDurationChange(
+                                      e.target.value,
+                                      selectedTable
+                                    )
+                                  }
+                                  className="h-10 pr-7 bg-[#111615] border-white/20 text-sm font-bold text-[#B6F36B]"
+                                />
+                                <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-[#929B95]">
+                                  hr
+                                </span>
+                              </div>
+                            )}
                           </div>
+                          {walkInIsFrameMode && (
+                            <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300">
+                              🎱 Frame Mode Active: {fMins} min · ₹{fPrice} (+₹{fOvertime}/min after {fGrace} min grace) • No offers / 5+1 loyalty
+                            </div>
+                          )}
                         </div>
                       )
                     })()}
@@ -2634,6 +2819,70 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
+                {/* Snooker-Only GAME Mode Dropdown */}
+                {String(selectedTable?.type).toUpperCase() === 'SNOOKER' && (() => {
+                  const rdRate = Number(data?.frameSettings?.rdPricePerMin ?? 5)
+                  return (
+                    <div>
+                      <label className="text-xs text-[#929B95] mb-1 flex items-center justify-between uppercase tracking-wider font-semibold">
+                        <span>GAME</span>
+                        <span className="text-[10px] text-[#D6B36A] normal-case tracking-normal font-normal">
+                          Snooker Game Mode
+                        </span>
+                      </label>
+                      <select
+                        value={walkInSnookerGame}
+                        onChange={(e) => {
+                          const mode = e.target.value
+                          setWalkInSnookerGame(mode)
+                          if (mode === 'RD') {
+                            setWalkInIsFrameMode(false)
+                            setWalkInPrice('0')
+                          } else if (mode === 'EXTRA_GAME') {
+                            setWalkInIsFrameMode(false)
+                            if (!walkInPrice || walkInPrice === '0') setWalkInPrice('100')
+                          } else {
+                            handleDurationChange(walkInDuration || '1', selectedTable)
+                          }
+                        }}
+                        className="w-full h-10 rounded-md bg-[#111615] border border-[#D6B36A]/40 px-2.5 text-sm text-[#F4F1E8] focus:outline-none focus:ring-1 focus:ring-[#D6B36A]"
+                      >
+                        <option value="REGULAR">Regular (table rate)</option>
+                        <option value="RD">🎯 RD — ₹{rdRate} per minute (live counter)</option>
+                        <option value="EXTRA_GAME">➕ Extra Game — live timer, custom price</option>
+                      </select>
+                      {walkInSnookerGame === 'RD' && (
+                        <div className="mt-1.5 text-[11px] px-2.5 py-1.5 rounded-lg bg-pink-500/10 border border-pink-500/30 text-pink-300">
+                          🎯 RD Mode: Live counter at ₹{rdRate}/min (saved in Frame/RD Settings) — total calculates automatically as minutes run.
+                        </div>
+                      )}
+                      {walkInSnookerGame === 'EXTRA_GAME' && (
+                        <div className="mt-2 p-2.5 rounded-lg bg-purple-500/10 border border-purple-500/30 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-purple-300 font-medium">
+                              ➕ Extra Game Custom Price (₹) — one-time, not saved to RD
+                            </span>
+                            <div className="relative w-28 shrink-0">
+                              <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-purple-300">
+                                ₹
+                              </span>
+                              <Input
+                                type="number"
+                                min="0"
+                                step="10"
+                                value={walkInPrice}
+                                onChange={(e) => setWalkInPrice(e.target.value)}
+                                placeholder="100 / 200 / 300"
+                                className="h-8 pl-6 pr-2 bg-[#080A0A] border-purple-500/40 text-sm font-bold text-purple-200"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })()}
+
                 {/* Partner Starting (Staff / Partner who handles this player) */}
                 <div>
                   <label className="text-xs text-[#929B95] mb-1 flex items-center justify-between">
@@ -2660,35 +2909,61 @@ export default function AdminDashboard() {
                   </p>
                 </div>
 
-                {/* Automatic Loyalty Reward Unlocked Banner when Client Hits Milestone Limit */}
-                {matchedClientByPhone && availableRewardHours > 0 && (
-                  <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#B6F36B]/20 via-[#B6F36B]/10 to-[#111615] border border-[#B6F36B]/50 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-[#B6F36B] text-[#080A0A] flex items-center justify-center font-bold">
-                        <Gift className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <div className="text-xs font-bold text-[#B6F36B]">
-                          🎁 Loyalty Milestone Reached! ({matchedClientByPhone.totalPlayingHours}h Played)
+                {/* Automatic Loyalty Reward Unlocked Banner when Client Hits Milestone Limit (disabled in Frame / RD / Extra Game modes) */}
+                {!isNoOfferMode && matchedClientByPhone && availableRewardHours > 0 && (() => {
+                  const fs = data?.frameSettings || {}
+                  let insideWindow = true
+                  if (fs.loyaltyWindowEnabled) {
+                    const nowHHMM = new Date(nowMs).toLocaleTimeString('en-GB', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: false,
+                    })
+                    const toMins = (s) => {
+                      const [h, m] = String(s || '').split(':').map(Number)
+                      return Number.isNaN(h) || Number.isNaN(m) ? null : h * 60 + m
+                    }
+                    const sm = toMins(fs.loyaltyStartTime || '12:00')
+                    const em = toMins(fs.loyaltyEndTime || '18:00')
+                    const tm = toMins(nowHHMM)
+                    if (sm !== null && em !== null && tm !== null) {
+                      insideWindow = sm <= em ? tm >= sm && tm <= em : tm >= sm || tm <= em
+                    }
+                  }
+                  return (
+                    <div className="p-3.5 rounded-xl bg-gradient-to-r from-[#B6F36B]/20 via-[#B6F36B]/10 to-[#111615] border border-[#B6F36B]/50 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-[#B6F36B] text-[#080A0A] flex items-center justify-center font-bold shrink-0">
+                          <Gift className="w-4 h-4" />
                         </div>
-                        <div className="text-[11px] text-[#F4F1E8]">
-                          {matchedClientByPhone.name} has{' '}
-                          <strong>{availableRewardHours} Free Reward Hour(s)</strong>{' '}
-                          unlocked!
+                        <div>
+                          <div className="text-xs font-bold text-[#B6F36B] flex flex-wrap items-center gap-2">
+                            <span>🎁 Loyalty Milestone Reached! ({matchedClientByPhone.totalPlayingHours}h Played)</span>
+                            {!insideWindow && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold">
+                                Outside {fs.loyaltyStartTime}–{fs.loyaltyEndTime} (Admin Choice)
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#F4F1E8]">
+                            {matchedClientByPhone.name} has{' '}
+                            <strong>{availableRewardHours} Free Reward Hour(s)</strong>{' '}
+                            unlocked!
+                          </div>
                         </div>
                       </div>
+                      <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-[#B6F36B]">
+                        <input
+                          type="checkbox"
+                          checked={applyFreeReward}
+                          onChange={(e) => setApplyFreeReward(e.target.checked)}
+                          className="rounded border-[#B6F36B] bg-[#080A0A] text-[#B6F36B]"
+                        />
+                        {insideWindow ? 'Auto-Apply Free Hour' : 'Give 1h Free (Admin Choice)'}
+                      </label>
                     </div>
-                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-[#B6F36B]">
-                      <input
-                        type="checkbox"
-                        checked={applyFreeReward}
-                        onChange={(e) => setApplyFreeReward(e.target.checked)}
-                        className="rounded border-[#B6F36B] bg-[#080A0A] text-[#B6F36B]"
-                      />
-                      Auto-Apply Free Hour
-                    </label>
-                  </div>
-                )}
+                  )
+                })()}
 
                 {(() => {
                   const defaultCalculatedFee = Math.round(
@@ -2718,7 +2993,7 @@ export default function AdminDashboard() {
                           <span className="text-[#929B95]">
                             Walk-in Table Fee (Editable Price):
                           </span>
-                          {rateChangedFromDefault && (
+                          {!walkInIsFrameMode && walkInSnookerGame === 'REGULAR' && rateChangedFromDefault && (
                             <button
                               type="button"
                               disabled={submitting}
@@ -2786,6 +3061,18 @@ export default function AdminDashboard() {
                           ? `🎁 Start FREE Reward Table for ${
                               walkInName.trim() || 'Player'
                             } (₹0 to Pay)`
+                          : walkInSnookerGame === 'RD'
+                          ? `🎯 Start RD Game for ${
+                              walkInName.trim() || 'Player'
+                            } (₹${Number(data?.frameSettings?.rdPricePerMin ?? 5)}/min Live)`
+                          : walkInSnookerGame === 'EXTRA_GAME'
+                          ? `➕ Start Extra Game for ${
+                              walkInName.trim() || 'Player'
+                            } (₹${netFee})`
+                          : walkInIsFrameMode
+                          ? `🎱 Start Frame for ${
+                              walkInName.trim() || 'Player'
+                            } (${Math.round(Number(walkInDuration || 0) * 60)}m • ₹${netFee})`
                           : `Start Table for ${
                               walkInName.trim() || 'Player'
                             } (${walkInDuration}h • ₹${netFee})`}
@@ -4242,6 +4529,180 @@ export default function AdminDashboard() {
             </div>
           </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── QUICK WALK-IN POINT OF SALE MODAL ── */}
+      <Dialog open={quickPosOpen} onOpenChange={setQuickPosOpen}>
+        <DialogContent className="bg-[#111615] border-white/15 text-[#F4F1E8] max-w-lg max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold font-space-grotesk text-[#F4F1E8] flex items-center gap-2">
+              <ShoppingBag className="w-5 h-5 text-[#D6B36A]" />
+              Point of Sale
+            </DialogTitle>
+            <p className="text-xs text-[#929B95]">
+              For anyone buying extras without a table bill. Added to today&apos;s total and to Inventory sales &amp; profit.
+            </p>
+          </DialogHeader>
+
+          <form onSubmit={handleSubmitQuickPos} className="space-y-4 pt-2 text-xs">
+            <div>
+              <label className="text-xs font-medium text-[#929B95] block mb-1.5">
+                Walk-in Customer Name / Note (Optional)
+              </label>
+              <Input
+                value={quickPosCustomerNote}
+                onChange={(e) => setQuickPosCustomerNote(e.target.value)}
+                placeholder="e.g. Rahul (optional — leave blank for Walk-in)"
+                className="bg-[#080A0A] border-white/15 text-sm text-[#F4F1E8]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-[#929B95]">
+                Products
+              </div>
+              <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                {products.length === 0 ? (
+                  <p className="text-xs text-[#929B95] p-3 rounded-lg bg-[#080A0A] border border-white/10">
+                    No active products in inventory.
+                  </p>
+                ) : (
+                  products.map((prod) => {
+                    const qty = Number(quickPosCart[prod.id] || 0)
+                    const stock = Number(prod.currentStock || 0)
+                    return (
+                      <div
+                        key={prod.id}
+                        className={`p-3 rounded-xl border flex items-center justify-between gap-3 ${
+                          qty > 0
+                            ? 'bg-[#B6F36B]/10 border-[#B6F36B]/40'
+                            : 'bg-[#080A0A] border-white/10'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm text-[#F4F1E8] truncate">
+                            {prod.name}
+                          </div>
+                          <div className="text-[11px] text-[#929B95]">
+                            ₹{Number(prod.sellingPrice || 0)} each • Stock: {stock}
+                          </div>
+                        </div>
+
+                        {qty === 0 ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={stock <= 0}
+                            onClick={() => updateQuickPosQty(prod.id, 1, stock)}
+                            className="h-8 w-8 p-0 rounded-lg bg-white/10 hover:bg-[#B6F36B] hover:text-black text-[#F4F1E8] font-bold text-base shrink-0"
+                          >
+                            +
+                          </Button>
+                        ) : (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => updateQuickPosQty(prod.id, -1, stock)}
+                              className="h-7 w-7 p-0 rounded bg-white/10 hover:bg-white/20 text-[#F4F1E8] font-bold"
+                            >
+                              -
+                            </Button>
+                            <span className="w-6 text-center font-mono font-bold text-[#B6F36B] text-sm">
+                              {qty}
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={qty >= stock}
+                              onClick={() => updateQuickPosQty(prod.id, 1, stock)}
+                              className="h-7 w-7 p-0 rounded bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-black font-bold"
+                            >
+                              +
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <label className="text-xs font-medium text-[#929B95] block mb-1">
+                  Other item — note
+                </label>
+                <Input
+                  value={quickPosOtherNote}
+                  onChange={(e) => setQuickPosOtherNote(e.target.value)}
+                  placeholder="Anything not in the list"
+                  className="bg-[#080A0A] border-white/15 text-xs text-[#F4F1E8]"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-[#929B95] block mb-1">
+                  Other item amount (₹)
+                </label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={quickPosOtherAmount}
+                  onChange={(e) => setQuickPosOtherAmount(e.target.value)}
+                  className="bg-[#080A0A] border-white/15 text-sm font-mono font-bold text-[#F4F1E8]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <span className="text-xs text-[#929B95] font-medium">Payment Method</span>
+              <div className="flex items-center gap-1.5">
+                {['CASH', 'UPI', 'CARD'].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setQuickPosPaymentMethod(m)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
+                      quickPosPaymentMethod === m
+                        ? 'bg-[#B6F36B] text-black border-[#B6F36B]'
+                        : 'bg-[#080A0A] text-[#929B95] border-white/10 hover:text-white'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[#080A0A] border border-white/10 flex items-center justify-between">
+              <div>
+                <div className="text-xs text-[#929B95]">Total</div>
+                <div className="text-2xl font-bold font-space-grotesk text-[#B6F36B]">
+                  ₹{quickPosTotal}
+                </div>
+              </div>
+              <div className="text-right">
+                {quickPosTotal <= 0 ? (
+                  <span className="text-xs text-[#929B95]">No payment due.</span>
+                ) : (
+                  <span className="text-xs text-emerald-400 font-semibold">
+                    Paid via {quickPosPaymentMethod}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <Button
+              type="submit"
+              disabled={quickPosSubmitting || quickPosTotal <= 0}
+              className="w-full h-11 bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-black font-bold text-sm disabled:opacity-40"
+            >
+              {quickPosSubmitting ? 'Adding Sale...' : `Add Sale to Today (₹${quickPosTotal})`}
+            </Button>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

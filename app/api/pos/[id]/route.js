@@ -7,10 +7,14 @@ import { getRequestMeta } from '@/lib/services/audit'
 
 const POS_ROLES = [
   'SUPER_ADMIN',
+  'CO_FOUNDER',
   'BUSINESS_OWNER',
   'MANAGER',
   'CASHIER',
   'RECEPTIONIST',
+  'INVENTORY_MANAGER',
+  'ACCOUNTANT',
+  'SUPPORT_AGENT',
 ]
 
 export async function GET(request, { params }) {

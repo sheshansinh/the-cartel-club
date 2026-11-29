@@ -33,8 +33,22 @@ import {
   FileText,
   ArrowUpRight,
   History,
+  Pencil,
+  Trash2,
+  Save,
+  X,
+  Calculator,
+  AlertTriangle,
 } from 'lucide-react'
 import { toast } from 'sonner'
+
+function toDatetimeLocal(dateInput) {
+  if (!dateInput) return ''
+  const d = new Date(dateInput)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 const PRESETS = [
   { id: 'today', label: 'Today' },
@@ -95,6 +109,206 @@ export default function AdminTurnover() {
 
   // Inspect Modal
   const [selectedTx, setSelectedTx] = useState(null)
+
+  // Edit Transaction Modal
+  const [editingTx, setEditingTx] = useState(null)
+  const [txForm, setTxForm] = useState({
+    id: '',
+    type: '',
+    typeLabel: '',
+    ref: '',
+    timestamp: '',
+    startTime: '',
+    endTime: '',
+    durationMinutes: '',
+    customerName: '',
+    customerPhone: '',
+    partnerStarting: '',
+    grossAmount: '',
+    discountAmount: '',
+    netAmount: '',
+    paymentMethod: 'CASH',
+    status: 'PAID',
+    notes: '',
+  })
+  const [txSaving, setTxSaving] = useState(false)
+
+  // Edit Shift Modal (for Shift Closures tab)
+  const [editingShift, setEditingShift] = useState(null)
+  const [shiftForm, setShiftForm] = useState({
+    id: '',
+    shiftRef: '',
+    date: '',
+    isOpen: false,
+    startedAt: '',
+    endedAt: '',
+    durationHours: '',
+    startedBy: '',
+    endedBy: '',
+    totalRevenue: '',
+    cashRevenue: '',
+    onlineRevenue: '',
+    closingCash: '',
+    notes: '',
+  })
+  const [shiftSaving, setShiftSaving] = useState(false)
+
+  // Delete confirmation
+  const [deleteTarget, setDeleteTarget] = useState(null) // { kind: 'tx'|'shift', item }
+  const [deleting, setDeleting] = useState(false)
+
+  const openEditTx = (tx) => {
+    if (!tx) return
+    setEditingTx(tx)
+    setTxForm({
+      id: tx.id,
+      type: tx.type,
+      typeLabel: tx.typeLabel,
+      ref: tx.ref || '',
+      timestamp: toDatetimeLocal(tx.timestamp),
+      startTime: toDatetimeLocal(tx.startTime || tx.timestamp),
+      endTime: toDatetimeLocal(tx.endTime),
+      durationMinutes: tx.durationMinutes !== undefined && tx.durationMinutes !== null ? String(tx.durationMinutes) : '',
+      customerName: tx.customerName || '',
+      customerPhone: tx.customerPhone && tx.customerPhone !== '—' ? tx.customerPhone : '',
+      partnerStarting: tx.partnerStarting || '',
+      grossAmount: tx.grossAmount !== undefined ? String(tx.grossAmount) : '0',
+      discountAmount: tx.discountAmount !== undefined ? String(tx.discountAmount) : '0',
+      netAmount: tx.netAmount !== undefined ? String(tx.netAmount) : '0',
+      paymentMethod: tx.paymentMethod || 'CASH',
+      status: tx.status || 'PAID',
+      notes: tx.notes || '',
+    })
+  }
+
+  const handleSaveTxEdit = async (e) => {
+    if (e) e.preventDefault()
+    if (!txForm.id) return
+    try {
+      setTxSaving(true)
+      const payload = {
+        id: txForm.id,
+        type: txForm.type,
+        ref: txForm.ref,
+        timestamp: txForm.timestamp ? new Date(txForm.timestamp).toISOString() : undefined,
+        startTime: txForm.startTime ? new Date(txForm.startTime).toISOString() : undefined,
+        endTime: txForm.endTime ? new Date(txForm.endTime).toISOString() : null,
+        durationMinutes: txForm.durationMinutes !== '' ? Number(txForm.durationMinutes) : undefined,
+        customerName: txForm.customerName,
+        customerPhone: txForm.customerPhone || '—',
+        partnerStarting: txForm.partnerStarting,
+        grossAmount: txForm.grossAmount !== '' ? Number(txForm.grossAmount) : 0,
+        discountAmount: txForm.discountAmount !== '' ? Number(txForm.discountAmount) : 0,
+        netAmount: txForm.netAmount !== '' ? Number(txForm.netAmount) : 0,
+        paymentMethod: txForm.paymentMethod,
+        status: txForm.status,
+        notes: txForm.notes,
+      }
+
+      const res = await fetch('/api/admin/turnover', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Failed to update transaction')
+
+      toast.success('Transaction updated successfully')
+      setEditingTx(null)
+      await fetchTurnoverData(true)
+    } catch (err) {
+      toast.error(err.message || 'Failed to update transaction')
+    } finally {
+      setTxSaving(false)
+    }
+  }
+
+  const openEditShift = (shift) => {
+    if (!shift) return
+    setEditingShift(shift)
+    setShiftForm({
+      id: shift.id,
+      shiftRef: shift.shiftRef || '',
+      date: shift.date || (shift.startedAt ? String(shift.startedAt).slice(0, 10) : ''),
+      isOpen: Boolean(shift.isOpen),
+      startedAt: toDatetimeLocal(shift.startedAt),
+      endedAt: toDatetimeLocal(shift.endedAt),
+      durationHours: shift.durationHours !== null && shift.durationHours !== undefined ? String(shift.durationHours) : '',
+      startedBy: shift.startedBy || '',
+      endedBy: shift.endedBy || '',
+      totalRevenue: shift.totalRevenue !== null && shift.totalRevenue !== undefined ? String(shift.totalRevenue) : '0',
+      cashRevenue: shift.cashRevenue !== null && shift.cashRevenue !== undefined ? String(shift.cashRevenue) : '0',
+      onlineRevenue: shift.onlineRevenue !== null && shift.onlineRevenue !== undefined ? String(shift.onlineRevenue) : '0',
+      closingCash: shift.closingCash !== null && shift.closingCash !== undefined ? String(shift.closingCash) : '',
+      notes: shift.notes || '',
+    })
+  }
+
+  const handleSaveShiftEdit = async (e) => {
+    if (e) e.preventDefault()
+    if (!shiftForm.id) return
+    try {
+      setShiftSaving(true)
+      const payload = {
+        id: shiftForm.id,
+        shiftRef: shiftForm.shiftRef,
+        date: shiftForm.date,
+        isOpen: shiftForm.isOpen,
+        startedAt: shiftForm.startedAt ? new Date(shiftForm.startedAt).toISOString() : undefined,
+        endedAt: shiftForm.isOpen ? null : shiftForm.endedAt ? new Date(shiftForm.endedAt).toISOString() : null,
+        durationHours: shiftForm.durationHours !== '' ? Number(shiftForm.durationHours) : undefined,
+        startedBy: shiftForm.startedBy,
+        endedBy: shiftForm.isOpen ? null : shiftForm.endedBy,
+        totalRevenue: shiftForm.totalRevenue !== '' ? Number(shiftForm.totalRevenue) : 0,
+        cashRevenue: shiftForm.cashRevenue !== '' ? Number(shiftForm.cashRevenue) : 0,
+        onlineRevenue: shiftForm.onlineRevenue !== '' ? Number(shiftForm.onlineRevenue) : 0,
+        closingCash: shiftForm.closingCash !== '' ? Number(shiftForm.closingCash) : null,
+        notes: shiftForm.notes,
+      }
+
+      const res = await fetch('/api/admin/day-status', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Failed to update shift')
+
+      toast.success('Shift closure updated successfully')
+      setEditingShift(null)
+      await fetchTurnoverData(true)
+    } catch (err) {
+      toast.error(err.message || 'Failed to update shift')
+    } finally {
+      setShiftSaving(false)
+    }
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return
+    try {
+      setDeleting(true)
+      const url =
+        deleteTarget.kind === 'shift'
+          ? `/api/admin/day-status?id=${deleteTarget.item.id}`
+          : `/api/admin/turnover?id=${deleteTarget.item.id}&type=${deleteTarget.item.type}`
+
+      const res = await fetch(url, { method: 'DELETE' })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Failed to delete record')
+
+      toast.success('Record deleted successfully')
+      setDeleteTarget(null)
+      setEditingTx(null)
+      setEditingShift(null)
+      setSelectedTx(null)
+      await fetchTurnoverData(true)
+    } catch (err) {
+      toast.error(err.message || 'Failed to delete record')
+    } finally {
+      setDeleting(false)
+    }
+  }
 
   const fetchTurnoverData = useCallback(async (silent = false) => {
     try {
@@ -579,7 +793,7 @@ export default function AdminTurnover() {
                     <th className="py-3 px-4 font-medium">Items Taken (Drinks/Snacks)</th>
                     <th className="py-3 px-4 font-medium text-right">Amount &amp; Status</th>
                     <th className="py-3 px-4 font-medium">Partner Starting</th>
-                    <th className="py-3 px-4 font-medium text-right">Inspect</th>
+                    <th className="py-3 px-4 font-medium text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
@@ -666,14 +880,26 @@ export default function AdminTurnover() {
                         </td>
 
                         <td className="py-3 px-4 text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setSelectedTx(tx)}
-                            className="text-[#B6F36B] hover:text-[#B6F36B] hover:bg-[#B6F36B]/10 text-xs h-7 px-2"
-                          >
-                            View
-                          </Button>
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openEditTx(tx)}
+                              className="border-[#B6F36B]/30 bg-[#B6F36B]/10 hover:bg-[#B6F36B]/20 text-[#B6F36B] hover:text-[#B6F36B] text-xs h-7 px-2.5 font-medium flex items-center gap-1"
+                              title="Edit Transaction Data"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Edit
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setSelectedTx(tx)}
+                              className="text-[#929B95] hover:text-[#F4F1E8] hover:bg-white/5 text-xs h-7 px-2"
+                            >
+                              View
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -755,12 +981,13 @@ export default function AdminTurnover() {
                     <th className="py-3 px-4 font-medium text-right">Shift Turnover</th>
                     <th className="py-3 px-4 font-medium text-right">Cash Drawer</th>
                     <th className="py-3 px-4 font-medium">Staff</th>
+                    <th className="py-3 px-4 font-medium text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
                   {(data.shifts || []).length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-[#929B95]">
+                      <td colSpan={9} className="py-12 text-center text-[#929B95]">
                         No shift closures recorded in this date range.
                       </td>
                     </tr>
@@ -789,6 +1016,17 @@ export default function AdminTurnover() {
                           ₹{formatCurrency(s.closingCash || s.cashRevenue)}
                         </td>
                         <td className="py-3 px-4 text-[#929B95]">{s.startedBy || 'Admin'}</td>
+                        <td className="py-3 px-4 text-right">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => openEditShift(s)}
+                            className="border-[#B6F36B]/30 bg-[#B6F36B]/10 hover:bg-[#B6F36B]/20 text-[#B6F36B] hover:text-[#B6F36B] text-xs h-7 px-2.5 font-medium inline-flex items-center gap-1"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            Edit
+                          </Button>
+                        </td>
                       </tr>
                     ))
                   )}
@@ -878,18 +1116,607 @@ export default function AdminTurnover() {
                 </div>
               </div>
 
-              <div className="flex justify-end pt-2">
+              <div className="flex items-center justify-between pt-3 border-t border-white/10">
                 <Button
                   size="sm"
-                  onClick={() => setSelectedTx(null)}
-                  className="bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-black font-semibold text-xs"
+                  variant="destructive"
+                  onClick={() => {
+                    const item = selectedTx
+                    setSelectedTx(null)
+                    setDeleteTarget({ kind: 'tx', item })
+                  }}
+                  className="bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 text-xs h-8"
                 >
-                  Close
+                  <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+                  Delete
                 </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setSelectedTx(null)}
+                    className="border-white/10 text-[#929B95] hover:text-[#F4F1E8] hover:bg-white/5 text-xs h-8"
+                  >
+                    Close
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      const item = selectedTx
+                      setSelectedTx(null)
+                      openEditTx(item)
+                    }}
+                    className="bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-black font-semibold text-xs h-8 flex items-center gap-1.5"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit Transaction
+                  </Button>
+                </div>
               </div>
             </div>
           </DialogContent>
         )}
+      </Dialog>
+
+      {/* Edit Transaction Dialog */}
+      <Dialog open={!!editingTx} onOpenChange={(open) => !open && setEditingTx(null)}>
+        {editingTx && (
+          <DialogContent className="bg-[#111615] border-white/10 text-[#F4F1E8] max-w-2xl max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <div className="flex items-center justify-between gap-3 pr-6">
+                <DialogTitle className="text-lg font-bold font-space-grotesk text-[#F4F1E8] flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-[#B6F36B]/10 border border-[#B6F36B]/20 flex items-center justify-center shrink-0">
+                    <Pencil className="w-4 h-4 text-[#B6F36B]" />
+                  </div>
+                  <span>Edit Transaction</span>
+                </DialogTitle>
+                <span className="text-[10px] font-mono px-2.5 py-0.5 rounded-full font-bold bg-[#B6F36B]/20 text-[#B6F36B] border border-[#B6F36B]/30">
+                  {txForm.typeLabel}
+                </span>
+              </div>
+              <p className="text-xs text-[#929B95] mt-1">
+                Modify customer details, timings, payment method, status, and revenue figures.
+              </p>
+            </DialogHeader>
+
+            <form onSubmit={handleSaveTxEdit} className="space-y-4 pt-2 text-xs">
+              {/* Identification & Timestamp */}
+              <div className="p-3.5 rounded-xl bg-[#080A0A] border border-white/10 space-y-3">
+                <div className="font-semibold text-[#F4F1E8] text-xs flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5 text-[#B6F36B]" />
+                  Reference &amp; Timing
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-[11px] text-[#929B95] block mb-1">
+                      Reference ID
+                    </label>
+                    <Input
+                      value={txForm.ref}
+                      onChange={(e) => setTxForm((prev) => ({ ...prev, ref: e.target.value }))}
+                      disabled={txForm.type === 'BOOKING_ADVANCE'}
+                      className="bg-[#111615] border-white/10 text-xs font-mono text-[#F4F1E8] h-9"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[#929B95] block mb-1">
+                      Date &amp; Time
+                    </label>
+                    <Input
+                      type="datetime-local"
+                      value={txForm.timestamp}
+                      onChange={(e) => setTxForm((prev) => ({ ...prev, timestamp: e.target.value }))}
+                      className="bg-[#111615] border-white/10 text-xs text-[#F4F1E8] h-9"
+                    />
+                  </div>
+                </div>
+
+                {txForm.type === 'TABLE_SESSION' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                    <div>
+                      <label className="text-[11px] text-[#929B95] block mb-1">
+                        Session Start Time
+                      </label>
+                      <Input
+                        type="datetime-local"
+                        value={txForm.startTime}
+                        onChange={(e) => setTxForm((prev) => ({ ...prev, startTime: e.target.value }))}
+                        className="bg-[#111615] border-white/10 text-xs text-[#F4F1E8] h-9"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-[#929B95] block mb-1">
+                        Session End Time
+                      </label>
+                      <Input
+                        type="datetime-local"
+                        value={txForm.endTime}
+                        onChange={(e) => setTxForm((prev) => ({ ...prev, endTime: e.target.value }))}
+                        className="bg-[#111615] border-white/10 text-xs text-[#F4F1E8] h-9"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] text-[#929B95]">Duration (Mins)</label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!txForm.startTime || !txForm.endTime) return
+                            const mins = Math.max(1, Math.round((new Date(txForm.endTime).getTime() - new Date(txForm.startTime).getTime()) / 60000))
+                            setTxForm((prev) => ({ ...prev, durationMinutes: String(mins) }))
+                          }}
+                          className="text-[10px] text-[#B6F36B] hover:underline flex items-center gap-0.5"
+                        >
+                          <Calculator className="w-3 h-3" /> Calc
+                        </button>
+                      </div>
+                      <Input
+                        type="number"
+                        min="0"
+                        value={txForm.durationMinutes}
+                        onChange={(e) => setTxForm((prev) => ({ ...prev, durationMinutes: e.target.value }))}
+                        className="bg-[#111615] border-white/10 text-xs font-mono text-[#F4F1E8] h-9"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {txForm.type === 'BOOKING_ADVANCE' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="text-[11px] text-[#929B95] block mb-1">
+                        Duration (Minutes)
+                      </label>
+                      <Input
+                        type="number"
+                        min="0"
+                        value={txForm.durationMinutes}
+                        onChange={(e) => setTxForm((prev) => ({ ...prev, durationMinutes: e.target.value }))}
+                        className="bg-[#111615] border-white/10 text-xs font-mono text-[#F4F1E8] h-9"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Customer & Staff */}
+              <div className="p-3.5 rounded-xl bg-[#080A0A] border border-white/10 space-y-3">
+                <div className="font-semibold text-[#F4F1E8] text-xs flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-[#B6F36B]" />
+                  Customer &amp; Partner Starting
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="text-[11px] text-[#929B95] block mb-1">
+                      Customer Name
+                    </label>
+                    <Input
+                      value={txForm.customerName}
+                      onChange={(e) => setTxForm((prev) => ({ ...prev, customerName: e.target.value }))}
+                      placeholder="Customer name"
+                      className="bg-[#111615] border-white/10 text-xs text-[#F4F1E8] h-9"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[#929B95] block mb-1">
+                      Customer Phone
+                    </label>
+                    <Input
+                      value={txForm.customerPhone}
+                      onChange={(e) => setTxForm((prev) => ({ ...prev, customerPhone: e.target.value }))}
+                      placeholder="Phone number"
+                      className="bg-[#111615] border-white/10 text-xs font-mono text-[#F4F1E8] h-9"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[#929B95] block mb-1">
+                      Partner Starting
+                    </label>
+                    <Input
+                      value={txForm.partnerStarting}
+                      onChange={(e) => setTxForm((prev) => ({ ...prev, partnerStarting: e.target.value }))}
+                      placeholder="Staff / Partner name"
+                      className="bg-[#111615] border-white/10 text-xs text-[#F4F1E8] h-9"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Financials & Status */}
+              <div className="p-3.5 rounded-xl bg-[#080A0A] border border-white/10 space-y-3">
+                <div className="font-semibold text-[#F4F1E8] text-xs flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <DollarSign className="w-3.5 h-3.5 text-[#D6B36A]" />
+                    Amounts &amp; Payment
+                  </div>
+                  {txForm.type !== 'BOOKING_ADVANCE' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const net = Math.max(0, Number(txForm.grossAmount || 0) - Number(txForm.discountAmount || 0))
+                        setTxForm((prev) => ({ ...prev, netAmount: net.toFixed(2) }))
+                      }}
+                      className="text-[10px] text-[#D6B36A] hover:underline flex items-center gap-1"
+                    >
+                      <Calculator className="w-3 h-3" /> Net = Gross - Discount
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {txForm.type !== 'BOOKING_ADVANCE' && (
+                    <>
+                      <div>
+                        <label className="text-[11px] text-[#929B95] block mb-1">
+                          Gross Amount (₹)
+                        </label>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={txForm.grossAmount}
+                          onChange={(e) => setTxForm((prev) => ({ ...prev, grossAmount: e.target.value }))}
+                          className="bg-[#111615] border-white/10 text-xs font-mono text-[#F4F1E8] h-9"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-[#929B95] block mb-1">
+                          Discount (₹)
+                        </label>
+                        <Input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={txForm.discountAmount}
+                          onChange={(e) => setTxForm((prev) => ({ ...prev, discountAmount: e.target.value }))}
+                          className="bg-[#111615] border-white/10 text-xs font-mono text-[#F4F1E8] h-9"
+                        />
+                      </div>
+                    </>
+                  )}
+                  <div>
+                    <label className="text-[11px] text-[#B6F36B] block mb-1 font-semibold">
+                      Final / Net Amount (₹)
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={txForm.netAmount}
+                      onChange={(e) => setTxForm((prev) => ({ ...prev, netAmount: e.target.value }))}
+                      className="bg-[#111615] border-[#B6F36B]/30 text-xs font-mono font-bold text-[#F4F1E8] h-9"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="text-[11px] text-[#929B95] block mb-1">
+                      Payment Method
+                    </label>
+                    <select
+                      value={txForm.paymentMethod}
+                      onChange={(e) => setTxForm((prev) => ({ ...prev, paymentMethod: e.target.value }))}
+                      className="w-full h-9 rounded-md bg-[#111615] border border-white/10 px-3 text-xs text-[#F4F1E8]"
+                    >
+                      <option value="CASH">CASH</option>
+                      <option value="UPI">UPI</option>
+                      <option value="CARD">CARD</option>
+                      <option value="RAZORPAY">RAZORPAY</option>
+                      <option value="BANK_TRANSFER">BANK_TRANSFER</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[#929B95] block mb-1">
+                      Payment Status
+                    </label>
+                    <select
+                      value={txForm.status}
+                      onChange={(e) => setTxForm((prev) => ({ ...prev, status: e.target.value }))}
+                      className="w-full h-9 rounded-md bg-[#111615] border border-white/10 px-3 text-xs text-[#F4F1E8]"
+                    >
+                      <option value="PAID">PAID</option>
+                      <option value="PENDING">PENDING</option>
+                      <option value="UNPAID">UNPAID</option>
+                      <option value="REFUNDED">REFUNDED</option>
+                      <option value="PARTIALLY_REFUNDED">PARTIALLY_REFUNDED</option>
+                      <option value="FAILED">FAILED</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Notes */}
+              <div>
+                <label className="text-[11px] font-medium text-[#929B95] block mb-1.5">
+                  Notes / Remarks
+                </label>
+                <textarea
+                  rows={2}
+                  value={txForm.notes}
+                  onChange={(e) => setTxForm((prev) => ({ ...prev, notes: e.target.value }))}
+                  placeholder="Transaction notes..."
+                  className="w-full rounded-md bg-[#080A0A] border border-white/10 px-3 py-2 text-xs text-[#F4F1E8] placeholder:text-[#929B95]/50 focus:outline-none focus:border-[#B6F36B]/50"
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-3 border-t border-white/10">
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    const item = editingTx
+                    setEditingTx(null)
+                    setDeleteTarget({ kind: 'tx', item })
+                  }}
+                  className="bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 text-xs h-9"
+                >
+                  <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+                  Delete
+                </Button>
+
+                <div className="flex items-center gap-2.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEditingTx(null)}
+                    disabled={txSaving}
+                    className="border-white/10 text-[#929B95] hover:text-[#F4F1E8] text-xs h-9"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={txSaving}
+                    className="bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-black font-semibold text-xs h-9 px-4"
+                  >
+                    <Save className="w-3.5 h-3.5 mr-1.5" />
+                    {txSaving ? 'Saving...' : 'Save Changes'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      {/* Edit Shift Closure Dialog */}
+      <Dialog open={!!editingShift} onOpenChange={(open) => !open && setEditingShift(null)}>
+        {editingShift && (
+          <DialogContent className="bg-[#111615] border-white/10 text-[#F4F1E8] max-w-2xl max-h-[90vh] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="text-lg font-bold font-space-grotesk text-[#F4F1E8] flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-[#B6F36B]" />
+                Edit Shift Closure: {shiftForm.shiftRef || shiftForm.date}
+              </DialogTitle>
+            </DialogHeader>
+
+            <form onSubmit={handleSaveShiftEdit} className="space-y-4 pt-2 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-[#080A0A] border border-white/10">
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Status</label>
+                  <div className="flex items-center gap-1 p-1 bg-[#111615] rounded-lg border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setShiftForm((prev) => ({ ...prev, isOpen: true }))}
+                      className={`flex-1 py-1 rounded text-[11px] font-semibold ${shiftForm.isOpen ? 'bg-[#B6F36B] text-black' : 'text-[#929B95]'}`}
+                    >
+                      Running
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShiftForm((prev) => ({ ...prev, isOpen: false }))}
+                      className={`flex-1 py-1 rounded text-[11px] font-semibold ${!shiftForm.isOpen ? 'bg-white/20 text-[#F4F1E8]' : 'text-[#929B95]'}`}
+                    >
+                      Closed
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Shift Reference</label>
+                  <Input
+                    value={shiftForm.shiftRef}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, shiftRef: e.target.value }))}
+                    className="bg-[#111615] border-white/10 text-xs font-mono text-[#F4F1E8] h-9"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Date</label>
+                  <Input
+                    type="date"
+                    value={shiftForm.date}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, date: e.target.value }))}
+                    className="bg-[#111615] border-white/10 text-xs text-[#F4F1E8] h-9"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-[#080A0A] border border-white/10">
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Started At</label>
+                  <Input
+                    type="datetime-local"
+                    value={shiftForm.startedAt}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, startedAt: e.target.value }))}
+                    className="bg-[#111615] border-white/10 text-xs text-[#F4F1E8] h-9"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Ended At</label>
+                  <Input
+                    type="datetime-local"
+                    value={shiftForm.endedAt}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, endedAt: e.target.value }))}
+                    disabled={shiftForm.isOpen}
+                    className="bg-[#111615] border-white/10 text-xs text-[#F4F1E8] h-9"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Duration (Hours)</label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={shiftForm.durationHours}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, durationHours: e.target.value }))}
+                    className="bg-[#111615] border-white/10 text-xs font-mono text-[#F4F1E8] h-9"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-[#080A0A] border border-white/10">
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Started By</label>
+                  <Input
+                    value={shiftForm.startedBy}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, startedBy: e.target.value }))}
+                    className="bg-[#111615] border-white/10 text-xs text-[#F4F1E8] h-9"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Ended By</label>
+                  <Input
+                    value={shiftForm.endedBy}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, endedBy: e.target.value }))}
+                    className="bg-[#111615] border-white/10 text-xs text-[#F4F1E8] h-9"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-[#080A0A] border border-white/10">
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Total Revenue (₹)</label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={shiftForm.totalRevenue}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, totalRevenue: e.target.value }))}
+                    className="bg-[#111615] border-white/10 text-xs font-mono text-[#F4F1E8] h-9"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-emerald-400 block mb-1">Cash Revenue (₹)</label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={shiftForm.cashRevenue}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, cashRevenue: e.target.value }))}
+                    className="bg-[#111615] border-white/10 text-xs font-mono text-emerald-400 h-9"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#D6B36A] block mb-1">Online Revenue (₹)</label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={shiftForm.onlineRevenue}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, onlineRevenue: e.target.value }))}
+                    className="bg-[#111615] border-white/10 text-xs font-mono text-[#D6B36A] h-9"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-[#929B95] block mb-1">Closing Cash (₹)</label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={shiftForm.closingCash}
+                    onChange={(e) => setShiftForm((prev) => ({ ...prev, closingCash: e.target.value }))}
+                    className="bg-[#111615] border-white/10 text-xs font-mono text-[#F4F1E8] h-9"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[11px] text-[#929B95] block mb-1">Shift Notes</label>
+                <textarea
+                  rows={2}
+                  value={shiftForm.notes}
+                  onChange={(e) => setShiftForm((prev) => ({ ...prev, notes: e.target.value }))}
+                  className="w-full rounded-md bg-[#080A0A] border border-white/10 px-3 py-2 text-xs text-[#F4F1E8]"
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-3 border-t border-white/10">
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    const item = editingShift
+                    setEditingShift(null)
+                    setDeleteTarget({ kind: 'shift', item })
+                  }}
+                  className="bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 text-xs h-9"
+                >
+                  <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+                  Delete Shift
+                </Button>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEditingShift(null)}
+                    className="border-white/10 text-[#929B95] text-xs h-9"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={shiftSaving}
+                    className="bg-[#B6F36B] hover:bg-[#B6F36B]/90 text-black font-semibold text-xs h-9 px-4"
+                  >
+                    <Save className="w-3.5 h-3.5 mr-1.5" />
+                    {shiftSaving ? 'Saving...' : 'Save Shift'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </DialogContent>
+        )}
+      </Dialog>
+
+      {/* Delete Confirmation Dialog */}
+      <Dialog open={!!deleteTarget} onOpenChange={(open) => !open && setDeleteTarget(null)}>
+        <DialogContent className="bg-[#111615] border-red-500/30 text-[#F4F1E8] max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold font-space-grotesk text-red-400 flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
+              Confirm Deletion
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 pt-2 text-xs">
+            <p className="text-[#929B95]">
+              Are you sure you want to permanently delete{' '}
+              <span className="text-[#F4F1E8] font-mono font-bold">
+                {deleteTarget?.item?.ref || deleteTarget?.item?.shiftRef || deleteTarget?.item?.date}
+              </span>
+              ? This action cannot be undone.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+                className="border-white/10 text-[#929B95] text-xs"
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                onClick={handleConfirmDelete}
+                disabled={deleting}
+                className="bg-red-500 hover:bg-red-600 text-white font-semibold text-xs"
+              >
+                {deleting ? 'Deleting...' : 'Yes, Delete'}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
       </Dialog>
     </div>
   )
