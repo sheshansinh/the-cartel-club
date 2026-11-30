@@ -117,35 +117,35 @@ export default function CustomerBookingDetailPage({ params }) {
   const canCancel = ['PENDING_PAYMENT', 'CONFIRMED'].includes(booking.status)
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-4">
-        <div className="flex items-center gap-3">
-          <Link href="/bookings">
+    <div className="max-w-4xl mx-auto space-y-4 sm:space-y-6">
+      <div className="flex items-start sm:items-center justify-between flex-wrap gap-3 sm:gap-4">
+        <div className="flex items-start sm:items-center gap-2 sm:gap-3 min-w-0">
+          <Link href="/bookings" className="shrink-0">
             <Button
               variant="ghost"
               size="sm"
-              className="text-[#929B95] hover:text-[#F4F1E8]"
+              className="text-[#929B95] hover:text-[#F4F1E8] px-2 sm:px-3"
             >
-              <ArrowLeft className="w-4 h-4 mr-1.5" />
+              <ArrowLeft className="w-4 h-4 mr-1 sm:mr-1.5" />
               Back
             </Button>
           </Link>
-          <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-2xl font-bold font-space-grotesk text-[#F4F1E8]">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg sm:text-2xl font-bold font-space-grotesk text-[#F4F1E8]">
                 Booking #{booking.bookingRef.slice(-8).toUpperCase()}
               </h1>
-              <Badge className={STATUS_STYLES[booking.status] || ''}>
+              <Badge className={`text-[10px] sm:text-xs ${STATUS_STYLES[booking.status] || ''}`}>
                 {booking.status === 'PENDING_PAYMENT' ? 'Pending Approval' : booking.status.replace('_', ' ')}
               </Badge>
             </div>
-            <p className="text-xs text-[#929B95] mt-0.5">
+            <p className="text-[11px] sm:text-xs text-[#929B95] mt-0.5">
               Booked on {new Date(booking.createdAt).toLocaleString('en-IN')}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           {booking.status === 'PENDING_PAYMENT' && (
             <a
               href={`https://wa.me/${(businessSettings?.whatsappNumber || businessSettings?.phone || '919998640711').replace(/\D/g, '')}?text=${encodeURIComponent(
