@@ -10,12 +10,15 @@ import { getCustomerHoursBreakdown } from '@/lib/services/loyalty'
  * GET /api/profile
  * Returns the authenticated customer's User + CustomerProfile + summary stats.
  */
-export async function GET() {
+export async function GET(request) {
   try {
     const session = await getServerSession(authOptions)
     if (!session?.user?.id) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
+
+    const { searchParams } = new URL(request.url)
+    const isLite = searchParams.get('lite') === '1'
 
     const user = await prisma.user.findUnique({
       where: { id: session.user.id },
@@ -38,6 +41,18 @@ export async function GET() {
       update: {},
       create: { userId: user.id },
     })
+
+    if (isLite) {
+      return NextResponse.json({
+        user,
+        profile: {
+          ...customerProfile,
+          totalPlayingHours: Number(customerProfile.totalPlayingHours || 0),
+          lifetimeSpending: Number(customerProfile.lifetimeSpending || 0),
+          rewardBalance: Number(customerProfile.rewardBalance || 0),
+        },
+      })
+    }
 
     const [
       totalBookings,
@@ -268,7 +283,10 @@ export async function PATCH(request) {
     })
   } catch (error) {
     console.error('Error updating profile:', error)
-    return NextResponse.json({ error: 'Failed to update profile' }, { status: 500 })
+    return NextResponse.json(
+      { error: error?.message || 'Failed to update profile' },
+      { status: 500 }
+    )
   }
 }
 

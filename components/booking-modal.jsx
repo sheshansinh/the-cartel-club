@@ -164,7 +164,7 @@ export default function BookingModal({ isOpen, onClose, initialTable = null }) {
 
       // Auto-fill saved phone/name/email from database profile so user doesn't re-enter it
       if (session?.user) {
-        fetch('/api/profile')
+        fetch('/api/profile?lite=1', { cache: 'no-store' })
           .then((res) => (res.ok ? res.json() : null))
           .then((data) => {
             if (!data) return

@@ -21,7 +21,7 @@ export default function CustomerProfilePage() {
     async function loadProfile() {
       try {
         setLoading(true)
-        const res = await fetch('/api/profile')
+        const res = await fetch('/api/profile?lite=1', { cache: 'no-store' })
         if (res.ok) {
           const data = await res.json()
           setUserData(data.user)
