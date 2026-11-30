@@ -7,6 +7,7 @@ import { getRequestMeta } from '@/lib/services/audit'
 
 const STAFF_ROLES = [
   'SUPER_ADMIN',
+  'CO_FOUNDER',
   'BUSINESS_OWNER',
   'MANAGER',
   'RECEPTIONIST',
@@ -33,7 +34,7 @@ export async function GET(request, { params }) {
         },
       }),
       prisma.businessSettings.findFirst({
-        select: { phone: true, whatsappNumber: true, clubName: true },
+        select: { phone: true, whatsappNumber: true, businessName: true },
       }),
     ])
 
@@ -49,7 +50,11 @@ export async function GET(request, { params }) {
       if (!session?.user) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
       }
-      if (session.user.customerProfileId !== booking.customerId) {
+      const ownsByProfile =
+        session.user.customerProfileId &&
+        session.user.customerProfileId === booking.customerId
+      const ownsByUser = booking.userId && booking.userId === session.user.id
+      if (!ownsByProfile && !ownsByUser) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
       }
     }
