@@ -437,7 +437,7 @@ export default function BookingModal({ isOpen, onClose, initialTable = null }) {
 
       // 2. Build pre-filled WhatsApp message for payment
       const rawNumber = String(
-        settings.whatsappNumber || settings.phone || '919876543210'
+        settings.whatsappNumber || settings.phone || '919998640711'
       ).replace(/\D/g, '')
       const clubPhone = rawNumber.length === 10 ? `91${rawNumber}` : rawNumber
 

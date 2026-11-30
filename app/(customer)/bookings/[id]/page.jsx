@@ -148,7 +148,7 @@ export default function CustomerBookingDetailPage({ params }) {
         <div className="flex items-center gap-2">
           {booking.status === 'PENDING_PAYMENT' && (
             <a
-              href={`https://wa.me/${(businessSettings?.whatsappNumber || businessSettings?.phone || '919876543210').replace(/\D/g, '')}?text=${encodeURIComponent(
+              href={`https://wa.me/${(businessSettings?.whatsappNumber || businessSettings?.phone || '919998640711').replace(/\D/g, '')}?text=${encodeURIComponent(
                 `Hello The Cartel Club! I submitted booking #${booking.bookingRef.slice(-8).toUpperCase()} for ${booking.table?.name || 'Table'} on ${new Date(booking.bookingDate).toLocaleDateString('en-IN')} (${booking.startTime}-${booking.endTime}) for ₹${Number(booking.totalAmount).toFixed(0)}. Please confirm payment and approve my booking.`
               )}`}
               target="_blank"
@@ -202,7 +202,7 @@ export default function CustomerBookingDetailPage({ params }) {
             </p>
           </div>
           <a
-            href={`https://wa.me/${(businessSettings?.whatsappNumber || businessSettings?.phone || '919876543210').replace(/\D/g, '')}?text=${encodeURIComponent(
+            href={`https://wa.me/${(businessSettings?.whatsappNumber || businessSettings?.phone || '919998640711').replace(/\D/g, '')}?text=${encodeURIComponent(
               `Hello The Cartel Club! I submitted booking #${booking.bookingRef.slice(-8).toUpperCase()} for ${booking.table?.name || 'Table'} on ${new Date(booking.bookingDate).toLocaleDateString('en-IN')} (${booking.startTime}-${booking.endTime}) for ₹${Number(booking.totalAmount).toFixed(0)}. Please confirm payment and approve my booking.`
             )}`}
             target="_blank"

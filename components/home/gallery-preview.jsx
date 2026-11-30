@@ -30,24 +30,24 @@ export default function GalleryPreview() {
   ]
 
   return (
-    <section className="py-24 bg-[#111615]">
+    <section className="py-10 md:py-24 bg-[#111615]">
       <div className="container mx-auto px-4">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
-          className="text-center mb-16"
+          className="text-center mb-6 md:mb-16"
         >
-          <h2 className="text-4xl md:text-5xl font-bold font-space-grotesk text-[#F4F1E8] mb-4">
+          <h2 className="text-2xl sm:text-3xl md:text-5xl font-bold font-space-grotesk text-[#F4F1E8] mb-2 md:mb-4">
             VISUAL GALLERY
           </h2>
-          <p className="text-lg text-[#929B95] max-w-2xl mx-auto">
+          <p className="text-sm sm:text-base md:text-lg text-[#929B95] max-w-2xl mx-auto">
             A glimpse into our premium billiards experience.
           </p>
         </motion.div>
 
         {/* Asymmetrical Gallery Layout */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-4 mb-6 md:mb-8">
           {/* Large featured image */}
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}

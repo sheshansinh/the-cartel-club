@@ -72,56 +72,68 @@ export default function BookingSection() {
   }
 
   return (
-    <section className="py-24 bg-[#111615]">
+    <section className="py-10 md:py-24 bg-[#111615]">
       <div className="container mx-auto px-4">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
-          className="text-center mb-12"
+          className="text-center mb-6 md:mb-12"
         >
-          <h2 className="text-4xl md:text-5xl font-bold font-space-grotesk text-[#F4F1E8] mb-4">
+          <h2 className="text-2xl sm:text-3xl md:text-5xl font-bold font-space-grotesk text-[#F4F1E8] mb-2 md:mb-4">
             Reserve Your Spot
           </h2>
-          <p className="text-lg text-[#929B95] max-w-2xl mx-auto">
+          <p className="text-sm sm:text-base md:text-lg text-[#929B95] max-w-2xl mx-auto">
             Choose your table and time. Book online for a seamless experience.
           </p>
         </motion.div>
 
         {/* Quick Booking Options */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-12">
+        <div className="grid grid-cols-3 gap-2 sm:gap-4 md:gap-6 mb-8 md:mb-12">
           <Card className="bg-[#080A0A] border-white/10">
-            <CardContent className="p-6 flex items-center gap-4">
-              <div className="w-12 h-12 rounded-full bg-[#B6F36B]/20 flex items-center justify-center">
-                <Calendar className="text-[#B6F36B]" />
+            <CardContent className="p-2.5 sm:p-4 md:p-6 flex flex-col sm:flex-row items-center text-center sm:text-left gap-1.5 sm:gap-3 md:gap-4">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 md:w-12 md:h-12 rounded-full bg-[#B6F36B]/20 flex items-center justify-center shrink-0">
+                <Calendar className="w-4 h-4 md:w-5 md:h-5 text-[#B6F36B]" />
               </div>
-              <div>
-                <h3 className="font-semibold text-[#F4F1E8]">Select Date</h3>
-                <p className="text-sm text-[#929B95]">Choose your preferred day</p>
+              <div className="min-w-0">
+                <h3 className="font-semibold text-[#F4F1E8] text-xs sm:text-sm md:text-base leading-tight">
+                  Select Date
+                </h3>
+                <p className="text-[10px] sm:text-xs md:text-sm text-[#929B95] leading-tight mt-0.5">
+                  Choose preferred day
+                </p>
               </div>
             </CardContent>
           </Card>
 
           <Card className="bg-[#080A0A] border-white/10">
-            <CardContent className="p-6 flex items-center gap-4">
-              <div className="w-12 h-12 rounded-full bg-[#D6B36A]/20 flex items-center justify-center">
-                <Clock className="text-[#D6B36A]" />
+            <CardContent className="p-2.5 sm:p-4 md:p-6 flex flex-col sm:flex-row items-center text-center sm:text-left gap-1.5 sm:gap-3 md:gap-4">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 md:w-12 md:h-12 rounded-full bg-[#D6B36A]/20 flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4 md:w-5 md:h-5 text-[#D6B36A]" />
               </div>
-              <div>
-                <h3 className="font-semibold text-[#F4F1E8]">Pick Time &amp; Duration</h3>
-                <p className="text-sm text-[#929B95]">Custom hour packages &amp; live rates</p>
+              <div className="min-w-0">
+                <h3 className="font-semibold text-[#F4F1E8] text-xs sm:text-sm md:text-base leading-tight">
+                  Time &amp; Duration
+                </h3>
+                <p className="text-[10px] sm:text-xs md:text-sm text-[#929B95] leading-tight mt-0.5">
+                  Packages &amp; live rates
+                </p>
               </div>
             </CardContent>
           </Card>
 
           <Card className="bg-[#080A0A] border-white/10">
-            <CardContent className="p-6 flex items-center gap-4">
-              <div className="w-12 h-12 rounded-full bg-[#B6F36B]/20 flex items-center justify-center">
-                <Users className="text-[#B6F36B]" />
+            <CardContent className="p-2.5 sm:p-4 md:p-6 flex flex-col sm:flex-row items-center text-center sm:text-left gap-1.5 sm:gap-3 md:gap-4">
+              <div className="w-8 h-8 sm:w-10 sm:h-10 md:w-12 md:h-12 rounded-full bg-[#B6F36B]/20 flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4 md:w-5 md:h-5 text-[#B6F36B]" />
               </div>
-              <div>
-                <h3 className="font-semibold text-[#F4F1E8]">Choose Table</h3>
-                <p className="text-sm text-[#929B95]">Pool or Snooker</p>
+              <div className="min-w-0">
+                <h3 className="font-semibold text-[#F4F1E8] text-xs sm:text-sm md:text-base leading-tight">
+                  Choose Table
+                </h3>
+                <p className="text-[10px] sm:text-xs md:text-sm text-[#929B95] leading-tight mt-0.5">
+                  Pool or Snooker
+                </p>
               </div>
             </CardContent>
           </Card>
@@ -133,7 +145,7 @@ export default function BookingSection() {
             <Loader2 className="w-8 h-8 text-[#B6F36B] animate-spin" />
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-12">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6 mb-12">
             {tables.map((table, index) => {
               const badge = getStatusBadge(table)
               const canBook =
@@ -167,7 +179,7 @@ export default function BookingSection() {
                     }`}
                     onClick={() => canBook && handleBookTable(table)}
                   >
-                    <div className="h-48 bg-[#0d2818] flex items-center justify-center relative overflow-hidden group">
+                    <div className="h-32 sm:h-48 bg-[#0d2818] flex items-center justify-center relative overflow-hidden group">
                       <img
                         src={
                           typeLabel === 'Snooker'
@@ -179,33 +191,33 @@ export default function BookingSection() {
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-[#080A0A] via-black/40 to-black/20" />
                       <div className="relative z-10 flex flex-col items-center">
-                        <div className="w-32 h-16 bg-black/65 backdrop-blur-md rounded-xl border-2 border-[#B6F36B]/50 flex flex-col items-center justify-center shadow-lg">
-                          <span className="text-xl font-bold text-[#B6F36B]">
+                        <div className="w-20 h-12 sm:w-32 sm:h-16 bg-black/65 backdrop-blur-md rounded-xl border-2 border-[#B6F36B]/50 flex flex-col items-center justify-center shadow-lg">
+                          <span className="text-base sm:text-xl font-bold text-[#B6F36B]">
                             {displayCode}
                           </span>
-                          <span className="text-[10px] uppercase tracking-wider text-[#F4F1E8]/90">
+                          <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-[#F4F1E8]/90">
                             {typeLabel}
                           </span>
                         </div>
                       </div>
-                      <Badge className={`absolute top-4 right-4 ${badge.color}`}>
+                      <Badge className={`absolute top-2 right-2 sm:top-4 sm:right-4 text-[10px] sm:text-xs px-1.5 sm:px-2.5 ${badge.color}`}>
                         {badge.label}
                       </Badge>
-                      <div className="absolute bottom-3 left-4 bg-black/75 backdrop-blur-md border border-[#B6F36B]/40 px-2.5 py-1 rounded-md">
-                        <span className="text-sm font-bold text-[#B6F36B]">
+                      <div className="absolute bottom-2 left-2 sm:bottom-3 sm:left-4 bg-black/75 backdrop-blur-md border border-[#B6F36B]/40 px-1.5 py-0.5 sm:px-2.5 sm:py-1 rounded-md">
+                        <span className="text-xs sm:text-sm font-bold text-[#B6F36B]">
                           ₹{Number(table.hourlyRate)}/hr
                         </span>
                       </div>
                     </div>
 
-                    <CardContent className="p-4 space-y-3">
-                      <div className="flex justify-between items-start gap-2">
-                        <div>
-                          <h3 className="font-semibold text-[#F4F1E8] text-lg">
+                    <CardContent className="p-2.5 sm:p-4 space-y-2 sm:space-y-3">
+                      <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-start gap-2">
+                        <div className="min-w-0">
+                          <h3 className="font-semibold text-[#F4F1E8] text-sm sm:text-lg leading-tight truncate">
                             {table.name}
                           </h3>
-                          <p className="text-xs text-[#929B95]">
-                            {typeLabel} Table • ₹{Number(table.hourlyRate)} per hour
+                          <p className="text-[11px] sm:text-xs text-[#929B95] truncate">
+                            {typeLabel} Table • ₹{Number(table.hourlyRate)}/hr
                           </p>
                         </div>
                         {canBook && (
@@ -215,7 +227,7 @@ export default function BookingSection() {
                               e.stopPropagation()
                               handleBookTable(table)
                             }}
-                            className="bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-semibold shrink-0"
+                            className="bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-semibold shrink-0 w-full sm:w-auto h-7 sm:h-9 text-xs sm:text-sm"
                           >
                             Book
                           </Button>
@@ -225,14 +237,14 @@ export default function BookingSection() {
                       {/* Duration & Package Prices from Admin Panel */}
                       {tiers.length > 0 && (
                         <div className="pt-2 border-t border-white/10">
-                          <p className="text-[10px] uppercase tracking-wider text-[#929B95] mb-1.5">
+                          <p className="text-[9px] sm:text-[10px] uppercase tracking-wider text-[#929B95] mb-1.5">
                             Duration Packages
                           </p>
-                          <div className="flex flex-wrap gap-1.5">
+                          <div className="flex flex-wrap gap-1 sm:gap-1.5">
                             {tiers.map((tier, idx) => (
                               <span
                                 key={idx}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#111615] border border-white/10 text-[11px]"
+                                className="inline-flex items-center gap-0.5 sm:gap-1 px-1.5 py-0.5 sm:px-2 rounded bg-[#111615] border border-white/10 text-[10px] sm:text-[11px]"
                               >
                                 <span className="text-[#929B95]">
                                   {formatShortDuration(tier.durationHours)}:

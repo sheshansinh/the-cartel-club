@@ -335,7 +335,7 @@ export default function CustomerDashboardPage() {
                       ⏳ WhatsApp Payment Verification Pending. Your table will be confirmed once admin approves.
                     </span>
                     <a
-                      href={`https://wa.me/919876543210?text=${encodeURIComponent(
+                      href={`https://wa.me/919998640711?text=${encodeURIComponent(
                         `Hello The Cartel Club! Regarding my booking #${nextBooking.bookingRef?.slice(-8)?.toUpperCase()} for ${nextBooking.table?.name}:`
                       )}`}
                       target="_blank"

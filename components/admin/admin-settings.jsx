@@ -26,7 +26,7 @@ export default function AdminSettings() {
     maxBookingDays: 30,
     poolTableRate: 200,
     snookerTableRate: 300,
-    whatsappNumber: '+91 98765 43210',
+    whatsappNumber: '+91 99986 40711',
     googleMapsUrl: '',
     instagramUrl: '',
   })

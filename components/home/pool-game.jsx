@@ -398,17 +398,17 @@ export default function PoolGame() {
   )
 
   return (
-    <section id="game" className="py-16 md:py-24 bg-[#111615]">
+    <section id="game" className="py-10 md:py-24 bg-[#111615]">
       <div className="container mx-auto px-4">
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
-          className="text-center mb-8 md:mb-12"
+          className="text-center mb-5 md:mb-12"
         >
-          <p className="text-[#B6F36B] font-semibold text-sm mb-4 tracking-widest">YOUR TURN</p>
-          <h2 className="text-4xl md:text-5xl font-bold font-space-grotesk text-[#F4F1E8] mb-4">TAKE THE SHOT.</h2>
-          <p className="text-lg text-[#929B95] max-w-2xl mx-auto">
+          <p className="text-[#B6F36B] font-semibold text-xs md:text-sm mb-2 md:mb-4 tracking-widest">YOUR TURN</p>
+          <h2 className="text-2xl sm:text-3xl md:text-5xl font-bold font-space-grotesk text-[#F4F1E8] mb-2 md:mb-4">TAKE THE SHOT.</h2>
+          <p className="text-sm sm:text-base md:text-lg text-[#929B95] max-w-2xl mx-auto">
             Test your aim. Sink the balls. Can you clear the table?
           </p>
         </motion.div>

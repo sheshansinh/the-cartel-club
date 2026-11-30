@@ -212,7 +212,7 @@ export default function CustomerBookingsPage() {
                             ⏳ WhatsApp Payment Verification Pending. Your table is confirmed once verified by admin.
                           </span>
                           <a
-                            href={`https://wa.me/919876543210?text=${encodeURIComponent(
+                            href={`https://wa.me/919998640711?text=${encodeURIComponent(
                               `Hello The Cartel Club! Regarding my booking #${b.bookingRef.slice(-8).toUpperCase()} for ${b.table?.name}:`
                             )}`}
                             target="_blank"
