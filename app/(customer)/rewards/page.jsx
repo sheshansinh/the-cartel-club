@@ -3,7 +3,15 @@
 import { useState, useEffect } from 'react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import { Trophy, Clock, Sparkles, CheckCircle2, Gift, Loader2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog'
+import { Trophy, Clock, CheckCircle2, Gift, Loader2, History } from 'lucide-react'
 
 const REWARD_STATUS_STYLES = {
   EARNED: 'bg-[#B6F36B]/20 text-[#B6F36B] border-[#B6F36B]/30',
@@ -15,6 +23,7 @@ const REWARD_STATUS_STYLES = {
 export default function CustomerRewardsPage() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false)
 
   useEffect(() => {
     async function loadRewards() {
@@ -35,8 +44,8 @@ export default function CustomerRewardsPage() {
 
   if (loading) {
     return (
-      <div className="flex justify-center py-24">
-        <Loader2 className="w-8 h-8 text-[#B6F36B] animate-spin" />
+      <div className="flex justify-center py-20">
+        <Loader2 className="w-7 h-7 text-[#B6F36B] animate-spin" />
       </div>
     )
   }
@@ -44,7 +53,6 @@ export default function CustomerRewardsPage() {
   const profile = data?.profile || {
     totalPlayingHours: 0,
     rewardBalance: 0,
-    membershipTier: 'BRONZE',
   }
   const rules = data?.rules || []
   const ledger = data?.ledger || []
@@ -52,69 +60,63 @@ export default function CustomerRewardsPage() {
   const rewardBalance = Number(profile.rewardBalance || 0)
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-bold font-space-grotesk text-[#F4F1E8]">
-          Loyalty & Rewards
-        </h1>
-        <p className="text-sm text-[#929B95] mt-1">
-          Play more at The Cartel Club to automatically unlock free bonus playing hours.
-        </p>
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold font-space-grotesk text-[#F4F1E8]">
+            Loyalty &amp; Rewards
+          </h1>
+          <p className="text-xs sm:text-sm text-[#929B95] mt-0.5">
+            Play more at The Cartel Club to unlock free bonus playing hours.
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => setIsHistoryOpen(true)}
+          className="border-[#D6B36A]/40 text-[#D6B36A] hover:bg-[#D6B36A]/10 rounded-xl self-start sm:self-auto"
+        >
+          <History className="w-4 h-4 mr-1.5" />
+          See Reward History ({ledger.length})
+        </Button>
       </div>
 
-      {/* Summary Banner */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* Compact Summary Banner (2 Cards - no Membership Tier) */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4">
         <Card className="bg-[#111615] border-[#D6B36A]/30">
-          <CardContent className="p-6 flex items-center justify-between">
+          <CardContent className="p-4 sm:p-5 flex items-center justify-between gap-2">
             <div>
-              <p className="text-xs uppercase tracking-wider text-[#929B95]">
+              <p className="text-[10px] sm:text-xs uppercase tracking-wider text-[#929B95]">
                 Available Bonus Hours
               </p>
-              <p className="text-4xl font-bold font-space-grotesk text-[#D6B36A] mt-1">
+              <p className="text-2xl sm:text-3xl font-bold font-space-grotesk text-[#D6B36A] mt-1">
                 {rewardBalance.toFixed(1)} hrs
               </p>
-              <p className="text-xs text-[#929B95] mt-1">
-                Redeemable at the reception desk
+              <p className="text-[11px] text-[#929B95] mt-0.5">
+                Usable on online bookings
               </p>
             </div>
-            <div className="w-14 h-14 rounded-2xl bg-[#D6B36A]/15 flex items-center justify-center">
-              <Gift className="w-7 h-7 text-[#D6B36A]" />
+            <div className="hidden sm:flex w-11 h-11 rounded-xl bg-[#D6B36A]/15 items-center justify-center">
+              <Gift className="w-5 h-5 text-[#D6B36A]" />
             </div>
           </CardContent>
         </Card>
 
         <Card className="bg-[#111615] border-white/10">
-          <CardContent className="p-6 flex items-center justify-between">
+          <CardContent className="p-4 sm:p-5 flex items-center justify-between gap-2">
             <div>
-              <p className="text-xs uppercase tracking-wider text-[#929B95]">
-                Total Playing Hours
+              <p className="text-[10px] sm:text-xs uppercase tracking-wider text-[#929B95]">
+                Cycle Playing Hours
               </p>
-              <p className="text-4xl font-bold font-space-grotesk text-[#B6F36B] mt-1">
+              <p className="text-2xl sm:text-3xl font-bold font-space-grotesk text-[#B6F36B] mt-1">
                 {totalHours.toFixed(1)} hrs
               </p>
-              <p className="text-xs text-[#929B95] mt-1">
+              <p className="text-[11px] text-[#929B95] mt-0.5">
                 Tracked across completed sessions
               </p>
             </div>
-            <div className="w-14 h-14 rounded-2xl bg-[#B6F36B]/15 flex items-center justify-center">
-              <Clock className="w-7 h-7 text-[#B6F36B]" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-[#111615] border-white/10">
-          <CardContent className="p-6 flex items-center justify-between">
-            <div>
-              <p className="text-xs uppercase tracking-wider text-[#929B95]">
-                Membership Tier
-              </p>
-              <p className="text-3xl font-bold font-space-grotesk text-[#F4F1E8] mt-1">
-                {profile.membershipTier}
-              </p>
-              <p className="text-xs text-[#929B95] mt-1">The Cartel Club Member</p>
-            </div>
-            <div className="w-14 h-14 rounded-2xl bg-purple-500/15 flex items-center justify-center">
-              <Sparkles className="w-7 h-7 text-purple-400" />
+            <div className="hidden sm:flex w-11 h-11 rounded-xl bg-[#B6F36B]/15 items-center justify-center">
+              <Clock className="w-5 h-5 text-[#B6F36B]" />
             </div>
           </CardContent>
         </Card>
@@ -122,18 +124,22 @@ export default function CustomerRewardsPage() {
 
       {/* Milestone Progress Cards */}
       <Card className="bg-[#111615] border-white/10">
-        <CardContent className="p-6 space-y-6">
-          <div>
-            <h2 className="text-xl font-bold font-space-grotesk text-[#F4F1E8] flex items-center gap-2">
-              <Trophy className="w-5 h-5 text-[#D6B36A]" />
+        <CardContent className="p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base sm:text-lg font-bold font-space-grotesk text-[#F4F1E8] flex items-center gap-2">
+              <Trophy className="w-4 h-4 text-[#D6B36A]" />
               Reward Milestones
             </h2>
-            <p className="text-xs text-[#929B95] mt-1">
-              Bonus hours are automatically credited to your account when your completed playing hours cross each threshold.
-            </p>
+            <button
+              type="button"
+              onClick={() => setIsHistoryOpen(true)}
+              className="text-xs text-[#D6B36A] hover:underline"
+            >
+              See More →
+            </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {rules.map((rule) => {
               const unlocked = totalHours >= rule.hoursRequired
               const pct = Math.min(
@@ -143,47 +149,49 @@ export default function CustomerRewardsPage() {
               return (
                 <div
                   key={rule.id}
-                  className={`p-5 rounded-xl border space-y-4 ${
+                  className={`p-4 rounded-xl border space-y-3 ${
                     unlocked
                       ? 'bg-[#B6F36B]/10 border-[#B6F36B]/40'
                       : 'bg-[#080A0A] border-white/10'
                   }`}
                 >
-                  <div className="flex items-start justify-between">
+                  <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="text-lg font-bold text-[#F4F1E8]">{rule.name}</h3>
-                      <p className="text-sm text-[#929B95]">
-                        Complete <strong>{rule.hoursRequired} hours</strong> → Get{' '}
-                        <strong className="text-[#B6F36A]">
-                          +{rule.bonusHours} Free Bonus Hour(s)
+                      <h3 className="text-sm sm:text-base font-bold text-[#F4F1E8]">
+                        {rule.name}
+                      </h3>
+                      <p className="text-xs text-[#929B95]">
+                        Complete <strong>{rule.hoursRequired}h</strong> → Get{' '}
+                        <strong className="text-[#B6F36B]">
+                          +{rule.bonusHours} Free Hour(s)
                         </strong>
                       </p>
                     </div>
                     {unlocked ? (
-                      <Badge className="bg-[#B6F36B] text-[#080A0A]">
-                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                      <Badge className="bg-[#B6F36B] text-[#080A0A] text-[10px]">
+                        <CheckCircle2 className="w-3 h-3 mr-1" />
                         Unlocked
                       </Badge>
                     ) : (
-                      <Badge variant="outline" className="border-white/20 text-[#929B95]">
+                      <Badge variant="outline" className="border-white/20 text-[#929B95] text-[10px]">
                         {pct}%
                       </Badge>
                     )}
                   </div>
 
-                  <div className="space-y-1.5">
-                    <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
+                  <div className="space-y-1">
+                    <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
                       <div
                         className="h-full bg-gradient-to-r from-[#B6F36B] to-[#D6B36A] transition-all duration-500"
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <div className="flex justify-between text-xs text-[#929B95]">
+                    <div className="flex justify-between text-[11px] text-[#929B95]">
                       <span>{totalHours.toFixed(1)}h played</span>
                       <span>
                         {unlocked
                           ? 'Milestone achieved'
-                          : `${(rule.hoursRequired - totalHours).toFixed(1)}h remaining`}
+                          : `${(rule.hoursRequired - totalHours).toFixed(1)}h left`}
                       </span>
                     </div>
                   </div>
@@ -194,68 +202,60 @@ export default function CustomerRewardsPage() {
         </CardContent>
       </Card>
 
-      {/* Reward Ledger History */}
-      <Card className="bg-[#111615] border-white/10">
-        <CardContent className="p-6">
-          <h2 className="text-xl font-bold font-space-grotesk text-[#F4F1E8] mb-4">
-            Reward History
-          </h2>
+      {/* Reward History Popup */}
+      <Dialog open={isHistoryOpen} onOpenChange={setIsHistoryOpen}>
+        <DialogContent className="bg-[#111615] border-white/15 text-[#F4F1E8] max-w-lg max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-space-grotesk">
+              <History className="w-5 h-5 text-[#D6B36A]" />
+              Reward History
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#929B95]">
+              All earned and redeemed bonus playing hours.
+            </DialogDescription>
+          </DialogHeader>
 
           {ledger.length === 0 ? (
-            <p className="text-sm text-[#929B95] py-8 text-center">
-              No reward transactions yet. Keep playing to unlock your first bonus hour at 5 hours played!
+            <p className="text-sm text-[#929B95] py-6 text-center">
+              No reward transactions yet. Keep playing to unlock your first bonus hour!
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="text-xs uppercase text-[#929B95] border-b border-white/10">
-                  <tr>
-                    <th className="py-3 pr-4">Date</th>
-                    <th className="py-3 px-4">Description</th>
-                    <th className="py-3 px-4">Earned</th>
-                    <th className="py-3 px-4">Redeemed</th>
-                    <th className="py-3 px-4">Valid Until</th>
-                    <th className="py-3 pl-4 text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {ledger.map((item) => (
-                    <tr key={item.id}>
-                      <td className="py-3.5 pr-4 text-[#929B95]">
-                        {new Date(item.createdAt).toLocaleDateString('en-IN', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
-                      </td>
-                      <td className="py-3.5 px-4 font-medium text-[#F4F1E8]">
-                        {item.reason || 'Loyalty Milestone Bonus'}
-                      </td>
-                      <td className="py-3.5 px-4 text-[#B6F36B] font-semibold">
-                        +{item.hoursEarned}h
-                      </td>
-                      <td className="py-3.5 px-4 text-[#929B95]">
-                        {item.hoursRedeemed > 0 ? `-${item.hoursRedeemed}h` : '—'}
-                      </td>
-                      <td className="py-3.5 px-4 text-[#929B95]">
-                        {item.validUntil
-                          ? new Date(item.validUntil).toLocaleDateString('en-IN')
-                          : 'No expiry'}
-                      </td>
-                      <td className="py-3.5 pl-4 text-right">
-                        <Badge className={REWARD_STATUS_STYLES[item.status] || ''}>
-                          {item.status}
-                        </Badge>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="space-y-2.5 mt-2">
+              {ledger.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3 rounded-xl bg-[#080A0A] border border-white/10 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-[#F4F1E8] truncate">
+                      {item.reason || 'Loyalty Milestone Bonus'}
+                    </p>
+                    <p className="text-[11px] text-[#929B95] mt-0.5">
+                      {new Date(item.createdAt).toLocaleDateString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                      {item.validUntil
+                        ? ` • Valid till ${new Date(item.validUntil).toLocaleDateString('en-IN')}`
+                        : ' • No expiry'}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-bold text-[#B6F36B]">
+                      {item.hoursEarned > 0 ? `+${item.hoursEarned}h` : ''}
+                      {item.hoursRedeemed > 0 ? `-${item.hoursRedeemed}h` : ''}
+                    </p>
+                    <Badge className={`text-[9px] mt-0.5 ${REWARD_STATUS_STYLES[item.status] || ''}`}>
+                      {item.status}
+                    </Badge>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
-        </CardContent>
-      </Card>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
-

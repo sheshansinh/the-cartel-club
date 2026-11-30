@@ -6,18 +6,24 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from '@/components/ui/dialog'
+import {
   Calendar,
   Clock,
   Trophy,
-  Wallet,
   PlusCircle,
   ArrowRight,
   Phone,
-  Sparkles,
   Loader2,
   CheckCircle2,
   Home,
   Gift,
+  History,
 } from 'lucide-react'
 import BookingModal from '@/components/booking-modal'
 
@@ -32,12 +38,20 @@ const STATUS_STYLES = {
   NO_SHOW: 'bg-orange-500/20 text-orange-400 border-orange-500/30',
 }
 
+const REWARD_STATUS_STYLES = {
+  EARNED: 'bg-[#B6F36B]/20 text-[#B6F36B] border-[#B6F36B]/30',
+  REDEEMED: 'bg-blue-500/20 text-blue-400 border-blue-500/30',
+  EXPIRED: 'bg-gray-500/20 text-gray-400 border-gray-500/30',
+  REVOKED: 'bg-red-500/20 text-red-400 border-red-500/30',
+}
+
 export default function CustomerDashboardPage() {
   const [loading, setLoading] = useState(true)
   const [profileData, setProfileData] = useState(null)
   const [bookings, setBookings] = useState([])
   const [rewardsData, setRewardsData] = useState(null)
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false)
+  const [isRewardHistoryOpen, setIsRewardHistoryOpen] = useState(false)
 
   const loadDashboard = async () => {
     try {
@@ -71,8 +85,8 @@ export default function CustomerDashboardPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-24">
-        <Loader2 className="w-8 h-8 text-[#B6F36B] animate-spin" />
+      <div className="flex items-center justify-center py-20">
+        <Loader2 className="w-7 h-7 text-[#B6F36B] animate-spin" />
       </div>
     )
   }
@@ -83,13 +97,10 @@ export default function CustomerDashboardPage() {
   const cycleHours = Number(
     rewardsData?.profile?.totalPlayingHours ?? profile?.totalPlayingHours ?? 0
   )
-  const lifetimeHours = Number(
-    rewardsData?.profile?.lifetimeTotalHours ?? profile?.totalPlayingHours ?? 0
-  )
   const rewardBalance = Number(
     rewardsData?.profile?.rewardBalance ?? profile?.rewardBalance ?? 0
   )
-  const lifetimeSpending = Number(profile?.lifetimeSpending || 0)
+  const ledger = rewardsData?.ledger || []
 
   const upcomingBookings = bookings.filter((b) =>
     ['PENDING_PAYMENT', 'CONFIRMED', 'CHECKED_IN', 'IN_PROGRESS'].includes(
@@ -114,69 +125,59 @@ export default function CustomerDashboardPage() {
       : Math.min(100, Math.round((cycleHours / Math.max(1, targetHours)) * 100))
 
   return (
-    <div className="space-y-6">
-      {/* Luxury VIP Member Card Hero */}
-      <div className="relative rounded-3xl overflow-hidden border border-white/15 shadow-2xl">
-        {/* Background Image + Gradient Overlay */}
-        <img
-          src="/api/media/arena-6-tables-lounge.jpg"
-          alt="The Cartel Club VIP Lounge"
-          className="absolute inset-0 w-full h-full object-cover object-center opacity-35"
-        />
-        <div className="absolute inset-0 bg-gradient-to-br from-[#080A0A]/95 via-[#111615]/90 to-[#1a472a]/50" />
-
-        <div className="relative z-10 p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-          <div className="flex items-start sm:items-center gap-4">
+    <div className="space-y-4">
+      {/* Compact Welcome Header */}
+      <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#111615]">
+        <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
             {user?.image ? (
               <img
                 src={user.image}
                 alt={user.name || 'Member'}
-                className="w-16 h-16 shrink-0 rounded-2xl border-2 border-[#B6F36B] object-cover shadow-lg"
+                className="w-12 h-12 shrink-0 rounded-xl border border-[#B6F36B]/50 object-cover"
               />
             ) : (
-              <div className="w-16 h-16 shrink-0 rounded-2xl bg-gradient-to-br from-[#B6F36B] to-[#8bcf3b] text-[#080A0A] flex items-center justify-center text-2xl font-extrabold font-space-grotesk shadow-lg shadow-[#B6F36B]/20">
+              <div className="w-12 h-12 shrink-0 rounded-xl bg-[#B6F36B] text-[#080A0A] flex items-center justify-center text-lg font-extrabold font-space-grotesk">
                 {(user?.name || 'M')[0].toUpperCase()}
               </div>
             )}
 
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <Badge className="bg-[#D6B36A]/20 text-[#D6B36A] border-[#D6B36A]/40 text-[10px] font-bold tracking-wider uppercase">
-                  <Sparkles className="w-3 h-3 mr-1" />
-                  {profile?.membershipTier || 'GOLD'} VIP MEMBER
-                </Badge>
+                <h1 className="text-lg sm:text-xl font-bold font-space-grotesk text-[#F4F1E8] truncate">
+                  Welcome, {user?.name?.split(' ')[0] || 'Player'}
+                </h1>
                 {rewardBalance > 0 && (
-                  <Badge className="bg-[#B6F36B] text-[#080A0A] text-[10px] font-extrabold">
-                    🎁 {rewardBalance}h FREE REWARD UNLOCKED
+                  <Badge className="bg-[#B6F36B] text-[#080A0A] text-[10px] font-bold">
+                    🎁 {rewardBalance}h Free Reward
                   </Badge>
                 )}
               </div>
-              <h1 className="text-2xl sm:text-3xl font-bold font-space-grotesk text-[#F4F1E8] mt-1.5 truncate">
-                Welcome back, {user?.name?.split(' ')[0] || 'Player'}!
-              </h1>
-              <p className="text-xs sm:text-sm text-[#929B95] truncate">
-                {user?.email}
+              <p className="text-xs text-[#929B95] truncate">
+                {user?.email || 'No email'}
                 {profile?.phone ? ` • +91 ${profile.phone}` : ''}
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Link href="/" className="flex-1 sm:flex-initial">
+          <div className="flex items-center gap-2 shrink-0">
+            <Link href="/">
               <Button
+                size="sm"
                 variant="outline"
-                className="w-full border-white/20 bg-black/50 backdrop-blur-md text-[#F4F1E8] hover:bg-white/10 rounded-xl h-11"
+                className="border-white/15 bg-black/40 text-[#F4F1E8] hover:bg-white/10 rounded-xl h-9 text-xs"
               >
-                <Home className="w-4 h-4 mr-2 text-[#B6F36B]" />
-                Back to Home
+                <Home className="w-3.5 h-3.5 mr-1.5 text-[#B6F36B]" />
+                Home
               </Button>
             </Link>
             <Button
+              size="sm"
               onClick={() => setIsBookingModalOpen(true)}
-              className="flex-1 sm:flex-initial bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-bold rounded-xl h-11 shadow-lg shadow-[#B6F36B]/20"
+              className="bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-bold rounded-xl h-9 text-xs"
             >
-              <PlusCircle className="w-4 h-4 mr-2" />
-              Book a Table Now
+              <PlusCircle className="w-3.5 h-3.5 mr-1.5" />
+              Book Table
             </Button>
           </div>
         </div>
@@ -184,145 +185,109 @@ export default function CustomerDashboardPage() {
 
       {/* Missing Phone Prompt */}
       {!profile?.phone && (
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 rounded-2xl bg-[#D6B36A]/10 border border-[#D6B36A]/30">
-          <div className="flex items-center gap-3">
-            <Phone className="w-5 h-5 text-[#D6B36A] shrink-0" />
-            <div>
-              <p className="text-sm font-medium text-[#F4F1E8]">
-                Add your phone number for faster table check-in
-              </p>
-              <p className="text-xs text-[#929B95]">
-                Your phone number links walk-in sessions and loyalty hours automatically.
-              </p>
-            </div>
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-[#D6B36A]/10 border border-[#D6B36A]/30">
+          <div className="flex items-center gap-2.5">
+            <Phone className="w-4 h-4 text-[#D6B36A] shrink-0" />
+            <p className="text-xs sm:text-sm text-[#F4F1E8]">
+              Add your phone number in Profile so it auto-fills during booking.
+            </p>
           </div>
           <Link href="/profile">
             <Button
               size="sm"
               variant="outline"
-              className="border-[#D6B36A]/40 text-[#D6B36A] hover:bg-[#D6B36A]/10 rounded-xl"
+              className="border-[#D6B36A]/40 text-[#D6B36A] hover:bg-[#D6B36A]/10 rounded-lg h-8 text-xs shrink-0"
             >
-              Add Phone Number
+              Add Phone
             </Button>
           </Link>
         </div>
       )}
 
-      {/* 2x2 Bento Grid on Mobile, 4 Columns on Desktop */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
-        <Card className="bg-[#111615] border-white/10 rounded-2xl">
-          <CardContent className="p-4 sm:p-5 flex items-start justify-between gap-2">
+      {/* Compact 3-Column Stats */}
+      <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+        <Card className="bg-[#111615] border-white/10 rounded-xl">
+          <CardContent className="p-3 sm:p-4 flex items-center justify-between gap-2">
             <div>
               <p className="text-[10px] sm:text-xs uppercase tracking-wider text-[#929B95]">
                 Active Bookings
               </p>
-              <p className="text-2xl sm:text-3xl font-bold font-space-grotesk text-[#F4F1E8] mt-1">
+              <p className="text-xl sm:text-2xl font-bold font-space-grotesk text-[#F4F1E8] mt-0.5">
                 {stats.upcomingBookings ?? upcomingBookings.length}
               </p>
-              <p className="text-[11px] text-[#929B95] mt-1">
-                {stats.totalBookings ?? bookings.length} total booked
-              </p>
             </div>
-            <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-[#B6F36B]/15 flex items-center justify-center">
-              <Calendar className="w-5 h-5 sm:w-6 sm:h-6 text-[#B6F36B]" />
+            <div className="hidden sm:flex w-9 h-9 rounded-lg bg-[#B6F36B]/15 items-center justify-center">
+              <Calendar className="w-4 h-4 text-[#B6F36B]" />
             </div>
           </CardContent>
         </Card>
 
-        <Card className="bg-[#111615] border-white/10 rounded-2xl">
-          <CardContent className="p-4 sm:p-5 flex items-start justify-between gap-2">
+        <Card className="bg-[#111615] border-white/10 rounded-xl">
+          <CardContent className="p-3 sm:p-4 flex items-center justify-between gap-2">
             <div>
               <p className="text-[10px] sm:text-xs uppercase tracking-wider text-[#929B95]">
                 Cycle Hours
               </p>
-              <p className="text-2xl sm:text-3xl font-bold font-space-grotesk text-[#F4F1E8] mt-1">
+              <p className="text-xl sm:text-2xl font-bold font-space-grotesk text-[#F4F1E8] mt-0.5">
                 {cycleHours.toFixed(1)}h
               </p>
-              <p className="text-[11px] text-[#B6F36B] mt-1">
-                {rewardBalance > 0
-                  ? '🎁 Gift Ready!'
-                  : `${Math.max(0, targetHours - cycleHours).toFixed(1)}h to free hour`}
-              </p>
             </div>
-            <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-blue-500/15 flex items-center justify-center">
-              <Clock className="w-5 h-5 sm:w-6 sm:h-6 text-blue-400" />
+            <div className="hidden sm:flex w-9 h-9 rounded-lg bg-blue-500/15 items-center justify-center">
+              <Clock className="w-4 h-4 text-blue-400" />
             </div>
           </CardContent>
         </Card>
 
-        <Card className="bg-[#111615] border-white/10 rounded-2xl">
-          <CardContent className="p-4 sm:p-5 flex items-start justify-between gap-2">
+        <Card className="bg-[#111615] border-white/10 rounded-xl">
+          <CardContent className="p-3 sm:p-4 flex items-center justify-between gap-2">
             <div>
               <p className="text-[10px] sm:text-xs uppercase tracking-wider text-[#929B95]">
-                Reward Balance
+                Free Hours
               </p>
-              <p className="text-2xl sm:text-3xl font-bold font-space-grotesk text-[#D6B36A] mt-1">
+              <p className="text-xl sm:text-2xl font-bold font-space-grotesk text-[#D6B36A] mt-0.5">
                 {rewardBalance.toFixed(1)}h
               </p>
-              <p className="text-[11px] text-[#929B95] mt-1">
-                Free bonus hours
-              </p>
             </div>
-            <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-[#D6B36A]/15 flex items-center justify-center">
-              <Trophy className="w-5 h-5 sm:w-6 sm:h-6 text-[#D6B36A]" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-[#111615] border-white/10 rounded-2xl">
-          <CardContent className="p-4 sm:p-5 flex items-start justify-between gap-2">
-            <div>
-              <p className="text-[10px] sm:text-xs uppercase tracking-wider text-[#929B95]">
-                Lifetime Spend
-              </p>
-              <p className="text-2xl sm:text-3xl font-bold font-space-grotesk text-[#F4F1E8] mt-1">
-                ₹{lifetimeSpending.toLocaleString('en-IN')}
-              </p>
-              <p className="text-[11px] text-[#929B95] mt-1">
-                {lifetimeHours.toFixed(1)}h all-time played
-              </p>
-            </div>
-            <div className="w-10 h-10 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-emerald-500/15 flex items-center justify-center">
-              <Wallet className="w-5 h-5 sm:w-6 sm:h-6 text-emerald-400" />
+            <div className="hidden sm:flex w-9 h-9 rounded-lg bg-[#D6B36A]/15 items-center justify-center">
+              <Trophy className="w-4 h-4 text-[#D6B36A]" />
             </div>
           </CardContent>
         </Card>
       </div>
 
       {/* Next Reservation & Loyalty Progress */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {/* Next Upcoming Booking */}
-        <Card className="bg-[#111615] border-white/10 rounded-2xl">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8]">
+        <Card className="bg-[#111615] border-white/10 rounded-xl">
+          <CardContent className="p-4 sm:p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-base font-bold font-space-grotesk text-[#F4F1E8]">
                 Next Reservation
               </h2>
               <Link
                 href="/bookings"
                 className="text-xs text-[#B6F36B] hover:underline flex items-center gap-1"
               >
-                All Bookings <ArrowRight className="w-3.5 h-3.5" />
+                All Bookings <ArrowRight className="w-3 h-3" />
               </Link>
             </div>
 
             {nextBooking ? (
-              <div className="p-4 rounded-2xl bg-[#080A0A] border border-[#B6F36B]/30 space-y-4">
-                <div className="flex items-start justify-between">
+              <div className="p-3.5 rounded-xl bg-[#080A0A] border border-[#B6F36B]/25 space-y-3">
+                <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-xs font-mono text-[#929B95]">
+                    <p className="text-[11px] font-mono text-[#929B95]">
                       #{nextBooking.bookingRef.slice(-8).toUpperCase()}
                     </p>
-                    <h3 className="text-lg font-bold text-[#F4F1E8] mt-0.5">
-                      {nextBooking.table?.name || 'Table'} (
-                      {nextBooking.table?.type})
+                    <h3 className="text-sm sm:text-base font-bold text-[#F4F1E8]">
+                      {nextBooking.table?.name || 'Table'} ({nextBooking.table?.type})
                     </h3>
                   </div>
-                  <Badge className={
+                  <Badge className={`text-[10px] ${
                     nextBooking.status === 'PENDING_PAYMENT'
                       ? 'bg-amber-400/20 text-amber-300 border-amber-400/40'
                       : STATUS_STYLES[nextBooking.status] || ''
-                  }>
+                  }`}>
                     {nextBooking.status === 'PENDING_PAYMENT'
                       ? 'Pending Approval'
                       : nextBooking.status.replace(/_/g, ' ')}
@@ -330,73 +295,54 @@ export default function CustomerDashboardPage() {
                 </div>
 
                 {nextBooking.status === 'PENDING_PAYMENT' && (
-                  <div className="p-3 rounded-xl bg-amber-400/10 border border-amber-400/30 text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                    <span>
-                      ⏳ WhatsApp Payment Verification Pending. Your table will be confirmed once admin approves.
-                    </span>
+                  <div className="p-2.5 rounded-lg bg-amber-400/10 border border-amber-400/30 text-[11px] text-amber-200 flex items-center justify-between gap-2">
+                    <span>WhatsApp payment pending approval</span>
                     <a
                       href={`https://wa.me/919998640711?text=${encodeURIComponent(
                         `Hello The Cartel Club! Regarding my booking #${nextBooking.bookingRef?.slice(-8)?.toUpperCase()} for ${nextBooking.table?.name}:`
                       )}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-3 py-1 rounded-lg bg-emerald-500 text-black font-semibold text-xs shrink-0 hover:bg-emerald-400 text-center"
+                      className="px-2.5 py-1 rounded bg-emerald-500 text-black font-semibold text-[11px] shrink-0 hover:bg-emerald-400"
                     >
-                      Chat on WhatsApp
+                      WhatsApp
                     </a>
                   </div>
                 )}
 
-                <div className="grid grid-cols-3 gap-3 text-sm pt-2 border-t border-white/10">
+                <div className="grid grid-cols-3 gap-2 text-xs pt-2 border-t border-white/10">
                   <div>
-                    <p className="text-xs text-[#929B95]">Date</p>
+                    <p className="text-[10px] text-[#929B95]">Date</p>
                     <p className="font-medium text-[#F4F1E8]">
-                      {new Date(nextBooking.bookingDate).toLocaleDateString(
-                        'en-IN',
-                        {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        }
-                      )}
+                      {new Date(nextBooking.bookingDate).toLocaleDateString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                      })}
                     </p>
                   </div>
                   <div>
-                    <p className="text-xs text-[#929B95]">Time</p>
+                    <p className="text-[10px] text-[#929B95]">Time</p>
                     <p className="font-medium text-[#F4F1E8]">
-                      {nextBooking.startTime} – {nextBooking.endTime}
+                      {nextBooking.startTime}–{nextBooking.endTime}
                     </p>
                   </div>
-                  <div>
-                    <p className="text-xs text-[#929B95]">Total</p>
+                  <div className="text-right">
+                    <p className="text-[10px] text-[#929B95]">Total</p>
                     <p className="font-semibold text-[#B6F36B]">
                       ₹{Number(nextBooking.totalAmount).toFixed(0)}
                     </p>
                   </div>
                 </div>
-
-                <div className="flex justify-end pt-2">
-                  <Link href={`/bookings/${nextBooking.id}`}>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="border-white/20 text-[#F4F1E8] hover:bg-white/10 rounded-xl"
-                    >
-                      View Details
-                    </Button>
-                  </Link>
-                </div>
               </div>
             ) : (
-              <div className="p-8 rounded-2xl bg-[#080A0A] border border-white/5 text-center space-y-3">
-                <Calendar className="w-8 h-8 text-[#929B95] mx-auto" />
-                <p className="text-sm text-[#929B95]">
-                  You have no upcoming table reservations right now.
+              <div className="p-5 rounded-xl bg-[#080A0A] border border-white/5 text-center space-y-2.5">
+                <p className="text-xs text-[#929B95]">
+                  No upcoming table reservations right now.
                 </p>
                 <Button
                   size="sm"
                   onClick={() => setIsBookingModalOpen(true)}
-                  className="bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-bold rounded-xl"
+                  className="bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-bold rounded-lg h-8 text-xs"
                 >
                   Reserve a Table
                 </Button>
@@ -405,28 +351,30 @@ export default function CustomerDashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Loyalty Milestone Progress */}
-        <Card className="bg-[#111615] border-white/10 rounded-2xl">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8]">
-                The Cartel Club Rewards Progress
+        {/* Compact Rewards Progress + See More Popup Trigger */}
+        <Card className="bg-[#111615] border-white/10 rounded-xl">
+          <CardContent className="p-4 sm:p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-base font-bold font-space-grotesk text-[#F4F1E8]">
+                Rewards Progress
               </h2>
-              <Link
-                href="/rewards"
-                className="text-xs text-[#D6B36A] hover:underline flex items-center gap-1"
+              <button
+                type="button"
+                onClick={() => setIsRewardHistoryOpen(true)}
+                className="text-xs text-[#D6B36A] hover:underline flex items-center gap-1 font-medium"
               >
-                View Rewards <ArrowRight className="w-3.5 h-3.5" />
-              </Link>
+                <History className="w-3.5 h-3.5" />
+                See More
+              </button>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#080A0A] border border-white/10 space-y-4">
+            <div className="p-3.5 rounded-xl bg-[#080A0A] border border-white/10 space-y-3">
               {rewardBalance > 0 && (
-                <div className="p-3 rounded-xl bg-[#B6F36B]/15 border border-[#B6F36B]/40 flex items-center justify-between gap-2">
+                <div className="p-2.5 rounded-lg bg-[#B6F36B]/15 border border-[#B6F36B]/40 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs text-[#F4F1E8]">
-                    <Gift className="w-4 h-4 text-[#B6F36B] shrink-0" />
+                    <Gift className="w-3.5 h-3.5 text-[#B6F36B] shrink-0" />
                     <span>
-                      You have <strong className="text-[#B6F36B]">{rewardBalance} Free Hour(s)</strong> ready to redeem!
+                      <strong className="text-[#B6F36B]">{rewardBalance} Free Hour(s)</strong> ready!
                     </span>
                   </div>
                   <Button
@@ -434,59 +382,53 @@ export default function CustomerDashboardPage() {
                     onClick={() => setIsBookingModalOpen(true)}
                     className="h-7 px-2.5 text-[11px] bg-[#B6F36B] text-[#080A0A] font-bold"
                   >
-                    Claim Free Hour
+                    Claim
                   </Button>
                 </div>
               )}
 
-              <div className="flex items-center justify-between text-sm">
+              <div className="flex items-center justify-between text-xs">
                 <span className="text-[#929B95]">
-                  Milestone:{' '}
-                  <strong className="text-[#F4F1E8]">{nextRule?.name}</strong>
+                  Goal: <strong className="text-[#F4F1E8]">{nextRule?.name}</strong>
                 </span>
                 <span className="text-[#B6F36B] font-semibold">
                   {cycleHours.toFixed(1)} / {targetHours} hrs
                 </span>
               </div>
 
-              <div className="w-full h-3 rounded-full bg-white/10 overflow-hidden">
+              <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
                 <div
                   className="h-full bg-gradient-to-r from-[#B6F36B] to-[#D6B36A] transition-all duration-500"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 {rules.map((rule) => {
                   const unlocked =
-                    rewardBalance > 0 ||
-                    cycleHours >= Number(rule.hoursRequired)
+                    rewardBalance > 0 || cycleHours >= Number(rule.hoursRequired)
                   return (
                     <div
                       key={rule.id || rule.name}
-                      className={`p-3 rounded-xl border flex items-center justify-between ${
+                      className={`p-2.5 rounded-lg border flex items-center justify-between ${
                         unlocked
                           ? 'bg-[#B6F36B]/10 border-[#B6F36B]/30'
                           : 'bg-[#111615] border-white/10'
                       }`}
                     >
-                      <div>
-                        <p className="text-xs font-semibold text-[#F4F1E8]">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-semibold text-[#F4F1E8] truncate">
                           {rule.name}
                         </p>
-                        <p className="text-xs text-[#929B95]">
-                          Play {rule.hoursRequired}h → +{rule.bonusHours}h free
+                        <p className="text-[10px] text-[#929B95]">
+                          {rule.hoursRequired}h → +{rule.bonusHours}h free
                         </p>
                       </div>
                       {unlocked ? (
-                        <CheckCircle2 className="w-5 h-5 text-[#B6F36B]" />
+                        <CheckCircle2 className="w-4 h-4 text-[#B6F36B] shrink-0" />
                       ) : (
-                        <span className="text-xs text-[#929B95]">
-                          {Math.max(
-                            0,
-                            Number(rule.hoursRequired) - cycleHours
-                          ).toFixed(1)}
-                          h left
+                        <span className="text-[10px] text-[#929B95] shrink-0">
+                          {Math.max(0, Number(rule.hoursRequired) - cycleHours).toFixed(1)}h
                         </span>
                       )}
                     </div>
@@ -498,155 +440,119 @@ export default function CustomerDashboardPage() {
         </Card>
       </div>
 
-      {/* Recent Bookings Table */}
-      <Card className="bg-[#111615] border-white/10 rounded-2xl">
-        <CardContent className="p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8]">
-              Recent Online Bookings
-            </h2>
-            <Link
-              href="/bookings"
-              className="text-xs text-[#B6F36B] hover:underline flex items-center gap-1"
-            >
-              View All <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
+      {/* Compact Recent Bookings & Sessions */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Card className="bg-[#111615] border-white/10 rounded-xl">
+          <CardContent className="p-4 sm:p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-base font-bold font-space-grotesk text-[#F4F1E8]">
+                Recent Bookings
+              </h2>
+              <Link
+                href="/bookings"
+                className="text-xs text-[#B6F36B] hover:underline flex items-center gap-1"
+              >
+                View All <ArrowRight className="w-3 h-3" />
+              </Link>
+            </div>
 
-          {bookings.length === 0 ? (
-            <p className="text-sm text-[#929B95] py-6 text-center">
-              No bookings recorded yet. Book your first table online!
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm text-left">
-                <thead className="text-xs uppercase text-[#929B95] border-b border-white/10">
-                  <tr>
-                    <th className="py-3 pr-4">Ref</th>
-                    <th className="py-3 px-4">Table</th>
-                    <th className="py-3 px-4">Date &amp; Slot</th>
-                    <th className="py-3 px-4">Amount</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 pl-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {bookings.map((b) => (
-                    <tr key={b.id} className="hover:bg-white/[0.02]">
-                      <td className="py-3.5 pr-4 font-mono text-xs text-[#929B95]">
-                        #{b.bookingRef.slice(-8).toUpperCase()}
-                      </td>
-                      <td className="py-3.5 px-4 font-medium text-[#F4F1E8]">
-                        {b.table?.name}
-                      </td>
-                      <td className="py-3.5 px-4 text-[#929B95]">
+            {bookings.length === 0 ? (
+              <p className="text-xs text-[#929B95] py-4 text-center">
+                No bookings recorded yet.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {bookings.map((b) => (
+                  <Link
+                    key={b.id}
+                    href={`/bookings/${b.id}`}
+                    className="p-2.5 rounded-lg bg-[#080A0A] border border-white/10 hover:border-[#B6F36B]/40 flex items-center justify-between text-xs transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#F4F1E8] truncate">
+                        {b.table?.name} •{' '}
+                        <span className="font-mono text-[10px] text-[#929B95]">
+                          #{b.bookingRef.slice(-6).toUpperCase()}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-[#929B95]">
                         {new Date(b.bookingDate).toLocaleDateString('en-IN', {
                           day: 'numeric',
                           month: 'short',
                         })}{' '}
                         • {b.startTime}–{b.endTime}
-                      </td>
-                      <td className="py-3.5 px-4 font-semibold text-[#B6F36B]">
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0 ml-2">
+                      <p className="font-bold text-[#B6F36B]">
                         ₹{Number(b.totalAmount).toFixed(0)}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <Badge className={STATUS_STYLES[b.status] || ''}>
-                          {b.status.replace('_', ' ')}
-                        </Badge>
-                      </td>
-                      <td className="py-3.5 pl-4 text-right">
-                        <Link
-                          href={`/bookings/${b.id}`}
-                          className="text-xs text-[#B6F36B] hover:underline"
-                        >
-                          Details →
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Synced Walk-In & Table Sessions + Counter Purchases */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card className="bg-[#111615] border-white/10 rounded-2xl">
-          <CardContent className="p-6">
-            <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8] mb-4">
-              Walk-In &amp; Table Sessions ({profileData?.recentSessions?.length || 0})
-            </h2>
-            {(!profileData?.recentSessions || profileData.recentSessions.length === 0) ? (
-              <p className="text-sm text-[#929B95] py-6 text-center">
-                No walk-in or floor sessions linked yet. Share your phone number or email at the counter to sync automatically!
-              </p>
-            ) : (
-              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                {profileData.recentSessions.map((s) => (
-                  <div
-                    key={s.id}
-                    className="p-3.5 rounded-xl bg-[#080A0A] border border-white/10 flex items-center justify-between text-xs"
-                  >
-                    <div>
-                      <div className="font-semibold text-[#F4F1E8]">
-                        {s.tableName}{' '}
-                        <span className="ml-1.5 px-1.5 py-0.5 rounded bg-white/10 text-[10px] font-mono text-[#B6F36B]">
-                          {s.sessionType === 'WALK_IN' ? 'WALK-IN' : s.sessionType}
-                        </span>
-                      </div>
-                      <div className="text-[#929B95] mt-1">
-                        {new Date(s.startTime).toLocaleDateString('en-IN', {
-                          day: 'numeric',
-                          month: 'short',
-                          year: 'numeric',
-                        })}{' '}
-                        • {s.actualDuration}h played
-                        {s.partnerStartedBy ? ` • Staff: ${s.partnerStartedBy}` : ''}
-                      </div>
+                      </p>
+                      <Badge className={`text-[9px] px-1.5 py-0 ${STATUS_STYLES[b.status] || ''}`}>
+                        {b.status.replace(/_/g, ' ')}
+                      </Badge>
                     </div>
-                    <div className="text-right">
-                      <div className="font-bold text-[#B6F36B]">₹{s.finalAmount}</div>
-                      <div className="text-[10px] text-[#929B95] font-mono">{s.paymentStatus}</div>
-                    </div>
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}
           </CardContent>
         </Card>
 
-        <Card className="bg-[#111615] border-white/10 rounded-2xl">
-          <CardContent className="p-6">
-            <h2 className="text-lg font-bold font-space-grotesk text-[#F4F1E8] mb-4">
-              Counter Purchases &amp; Items ({profileData?.recentPurchases?.length || 0})
+        <Card className="bg-[#111615] border-white/10 rounded-xl">
+          <CardContent className="p-4 sm:p-5">
+            <h2 className="text-base font-bold font-space-grotesk text-[#F4F1E8] mb-3">
+              Walk-In &amp; Counter Activity ({(profileData?.recentSessions?.length || 0) + (profileData?.recentPurchases?.length || 0)})
             </h2>
-            {(!profileData?.recentPurchases || profileData.recentPurchases.length === 0) ? (
-              <p className="text-sm text-[#929B95] py-6 text-center">
-                No counter drinks, snacks, or items recorded yet.
+            {(!profileData?.recentSessions?.length && !profileData?.recentPurchases?.length) ? (
+              <p className="text-xs text-[#929B95] py-4 text-center">
+                No walk-in sessions or counter items linked yet.
               </p>
             ) : (
-              <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                {profileData.recentPurchases.map((p) => (
+              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                {(profileData?.recentSessions || []).map((s) => (
+                  <div
+                    key={s.id}
+                    className="p-2.5 rounded-lg bg-[#080A0A] border border-white/10 flex items-center justify-between text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#F4F1E8] truncate">
+                        {s.tableName}{' '}
+                        <span className="ml-1 px-1.5 py-0.5 rounded bg-white/10 text-[9px] font-mono text-[#B6F36B]">
+                          {s.sessionType === 'WALK_IN' ? 'WALK-IN' : s.sessionType}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#929B95]">
+                        {new Date(s.startTime).toLocaleDateString('en-IN', {
+                          day: 'numeric',
+                          month: 'short',
+                        })}{' '}
+                        • {s.actualDuration}h played
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0 ml-2">
+                      <div className="font-bold text-[#B6F36B]">₹{s.finalAmount}</div>
+                      <div className="text-[9px] text-[#929B95] font-mono">{s.paymentStatus}</div>
+                    </div>
+                  </div>
+                ))}
+                {(profileData?.recentPurchases || []).map((p) => (
                   <div
                     key={p.id}
-                    className="p-3.5 rounded-xl bg-[#080A0A] border border-white/10 flex items-center justify-between text-xs"
+                    className="p-2.5 rounded-lg bg-[#080A0A] border border-white/10 flex items-center justify-between text-xs"
                   >
-                    <div>
-                      <div className="font-semibold text-[#F4F1E8]">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[#F4F1E8] truncate">
                         {p.items.map((it) => `${it.quantity}x ${it.name}`).join(', ') || p.saleRef}
                       </div>
-                      <div className="text-[#929B95] mt-1">
+                      <div className="text-[11px] text-[#929B95]">
                         {new Date(p.saleDate).toLocaleDateString('en-IN', {
                           day: 'numeric',
                           month: 'short',
-                          year: 'numeric',
                         })}{' '}
                         • {p.paymentMethod}
                       </div>
                     </div>
-                    <div className="font-bold text-[#D6B36A]">₹{p.totalAmount}</div>
+                    <div className="font-bold text-[#D6B36A] shrink-0 ml-2">₹{p.totalAmount}</div>
                   </div>
                 ))}
               </div>
@@ -654,6 +560,61 @@ export default function CustomerDashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Reward History Popup */}
+      <Dialog open={isRewardHistoryOpen} onOpenChange={setIsRewardHistoryOpen}>
+        <DialogContent className="bg-[#111615] border-white/15 text-[#F4F1E8] max-w-lg max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg font-space-grotesk">
+              <History className="w-5 h-5 text-[#D6B36A]" />
+              Reward History
+            </DialogTitle>
+            <DialogDescription className="text-xs text-[#929B95]">
+              Your earned and redeemed bonus playing hours.
+            </DialogDescription>
+          </DialogHeader>
+
+          {ledger.length === 0 ? (
+            <p className="text-sm text-[#929B95] py-6 text-center">
+              No reward transactions yet. Keep playing to unlock your first free hour!
+            </p>
+          ) : (
+            <div className="space-y-2.5 mt-2">
+              {ledger.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3 rounded-xl bg-[#080A0A] border border-white/10 flex items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <p className="font-semibold text-[#F4F1E8] truncate">
+                      {item.reason || 'Loyalty Milestone Bonus'}
+                    </p>
+                    <p className="text-[11px] text-[#929B95] mt-0.5">
+                      {new Date(item.createdAt).toLocaleDateString('en-IN', {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                      {item.validUntil
+                        ? ` • Valid till ${new Date(item.validUntil).toLocaleDateString('en-IN')}`
+                        : ''}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="font-bold text-[#B6F36B]">
+                      {item.hoursEarned > 0 ? `+${item.hoursEarned}h` : ''}
+                      {item.hoursRedeemed > 0 ? `-${item.hoursRedeemed}h` : ''}
+                    </p>
+                    <Badge className={`text-[9px] mt-0.5 ${REWARD_STATUS_STYLES[item.status] || ''}`}>
+                      {item.status}
+                    </Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <BookingModal
         isOpen={isBookingModalOpen}

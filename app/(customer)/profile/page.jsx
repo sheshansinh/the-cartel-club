@@ -1,14 +1,16 @@
 "use client"
 
 import { useState, useEffect } from 'react'
+import { useSession } from 'next-auth/react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
-import { User, Mail, Phone, ShieldAlert, CheckCircle2, Loader2, Sparkles } from 'lucide-react'
+import { User, Mail, Phone, ShieldAlert, CheckCircle2, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 export default function CustomerProfilePage() {
+  const { data: session, update: updateSession } = useSession()
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [userData, setUserData] = useState(null)
@@ -58,6 +60,10 @@ export default function CustomerProfilePage() {
       }
       setUserData(data.user)
       setProfile(data.profile)
+      await updateSession?.({
+        name: data.user?.name,
+        phone: data.profile?.phone || null,
+      }).catch(() => {})
       toast.success('Profile updated successfully')
     } catch (err) {
       console.error('Error updating profile:', err)
@@ -102,23 +108,17 @@ export default function CustomerProfilePage() {
               </div>
             )}
             <div>
-              <h2 className="text-xl font-bold text-[#F4F1E8]">{userData?.name}</h2>
-              <p className="text-sm text-[#929B95]">{userData?.email}</p>
-              <div className="flex items-center gap-2 mt-2">
-                <Badge className="bg-[#D6B36A]/20 text-[#D6B36A] border-[#D6B36A]/30">
-                  <Sparkles className="w-3 h-3 mr-1" />
-                  {profile?.membershipTier || 'BRONZE'} TIER
-                </Badge>
-                <span className="text-xs text-[#929B95]">
-                  Member since{' '}
-                  {userData?.createdAt
-                    ? new Date(userData.createdAt).toLocaleDateString('en-IN', {
-                        month: 'short',
-                        year: 'numeric',
-                      })
-                    : '—'}
-                </span>
-              </div>
+              <h2 className="text-lg font-bold text-[#F4F1E8]">{userData?.name || session?.user?.name}</h2>
+              <p className="text-xs text-[#929B95]">{userData?.email || session?.user?.email}</p>
+              <span className="text-[11px] text-[#929B95] mt-1 block">
+                Member since{' '}
+                {userData?.createdAt
+                  ? new Date(userData.createdAt).toLocaleDateString('en-IN', {
+                      month: 'short',
+                      year: 'numeric',
+                    })
+                  : '—'}
+              </span>
             </div>
           </div>
         </CardContent>
@@ -151,7 +151,7 @@ export default function CustomerProfilePage() {
               <div className="flex items-center gap-3">
                 <Input
                   type="email"
-                  value={userData?.email || ''}
+                  value={userData?.email || session?.user?.email || ''}
                   disabled
                   className="bg-[#080A0A]/60 border-white/10 text-[#929B95] cursor-not-allowed"
                 />
@@ -168,10 +168,17 @@ export default function CustomerProfilePage() {
                   <Phone className="inline w-4 h-4 mr-2" />
                   Mobile Number (Optional)
                 </label>
-                <Badge className="bg-amber-500/20 text-amber-400 border-amber-500/30 text-xs">
-                  <ShieldAlert className="w-3 h-3 mr-1" />
-                  Unverified
-                </Badge>
+                {profile?.phone ? (
+                  <Badge className="bg-[#B6F36B]/20 text-[#B6F36B] border-[#B6F36B]/30 text-xs">
+                    <CheckCircle2 className="w-3 h-3 mr-1" />
+                    Saved for Booking
+                  </Badge>
+                ) : (
+                  <Badge className="bg-amber-500/20 text-amber-400 border-amber-500/30 text-xs">
+                    <ShieldAlert className="w-3 h-3 mr-1" />
+                    Not Added
+                  </Badge>
+                )}
               </div>
               <Input
                 type="tel"

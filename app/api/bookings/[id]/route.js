@@ -50,11 +50,22 @@ export async function GET(request, { params }) {
       if (!session?.user) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
       }
-      const ownsByProfile =
+      const myProfile = await prisma.customerProfile.findUnique({
+        where: { userId: session.user.id },
+        select: { id: true, phone: true },
+      })
+      const ownsBySessionProfile =
         session.user.customerProfileId &&
         session.user.customerProfileId === booking.customerId
+      const ownsByDbProfile = myProfile?.id && myProfile.id === booking.customerId
       const ownsByUser = booking.userId && booking.userId === session.user.id
-      if (!ownsByProfile && !ownsByUser) {
+      const ownsByPhone =
+        myProfile?.phone &&
+        booking.phone &&
+        String(booking.phone).replace(/\D/g, '').slice(-10) ===
+          String(myProfile.phone).replace(/\D/g, '').slice(-10)
+
+      if (!ownsBySessionProfile && !ownsByDbProfile && !ownsByUser && !ownsByPhone) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
       }
     }

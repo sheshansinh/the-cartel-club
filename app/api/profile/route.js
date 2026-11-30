@@ -223,24 +223,26 @@ export async function PATCH(request) {
 
     let finalProfile = myProfile
     if (cleanedPhone !== undefined) {
-      // Check if a walk-in profile already owns this phone number and merge it into this account
-      const existingPhoneOwner = cleanedPhone
-        ? await prisma.customerProfile.findFirst({
-            where: {
-              id: { not: myProfile.id },
-              OR: [{ phone: cleanedPhone }, { phone: { endsWith: cleanedPhone } }],
-            },
-          })
-        : null
+      if (cleanedPhone && cleanedPhone !== myProfile.phone) {
+        // Check if another profile already owns this phone number and merge it into this account
+        const existingPhoneOwner = await prisma.customerProfile.findFirst({
+          where: {
+            id: { not: myProfile.id },
+            OR: [{ phone: cleanedPhone }, { phone: { endsWith: cleanedPhone } }],
+          },
+        })
 
-      if (existingPhoneOwner) {
-        await mergeCustomerProfiles(existingPhoneOwner.id, myProfile.id)
+        if (existingPhoneOwner) {
+          await mergeCustomerProfiles(existingPhoneOwner.id, myProfile.id)
+        }
       }
 
-      finalProfile = await prisma.customerProfile.update({
-        where: { id: myProfile.id },
-        data: { phone: cleanedPhone, phoneVerified: false },
-      })
+      if (cleanedPhone !== myProfile.phone || myProfile.phoneVerified) {
+        finalProfile = await prisma.customerProfile.update({
+          where: { id: myProfile.id },
+          data: { phone: cleanedPhone, phoneVerified: false },
+        })
+      }
     }
     const updatedProfile = finalProfile
 

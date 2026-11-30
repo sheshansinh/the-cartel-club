@@ -161,6 +161,22 @@ export default function BookingModal({ isOpen, onClose, initialTable = null }) {
       }))
       setClaimGiftReward(true)
       setPolicyAccepted(false)
+
+      // Auto-fill saved phone/name/email from database profile so user doesn't re-enter it
+      if (session?.user) {
+        fetch('/api/profile')
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (!data) return
+            setBookingData((prev) => ({
+              ...prev,
+              name: prev.name || data.user?.name || '',
+              phone: prev.phone || data.profile?.phone || '',
+              email: prev.email || data.user?.email || '',
+            }))
+          })
+          .catch(() => {})
+      }
     }
   }, [isOpen, session, initialTable])
 
