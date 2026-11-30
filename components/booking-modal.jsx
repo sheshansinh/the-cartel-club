@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
+import { useRouter } from 'next/navigation'
 import { useSession, signIn } from 'next-auth/react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Button } from '@/components/ui/button'
@@ -23,6 +24,7 @@ import {
 import { toast } from 'sonner'
 
 export default function BookingModal({ isOpen, onClose, initialTable = null }) {
+  const router = useRouter()
   const { data: session, status: authStatus } = useSession()
   const [mounted, setMounted] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -466,19 +468,29 @@ export default function BookingModal({ isOpen, onClose, initialTable = null }) {
 
       const waUrl = `https://wa.me/${clubPhone}?text=${encodeURIComponent(whatsappMsg)}`
 
-      // Open WhatsApp chat in a new tab for payment
-      window.open(waUrl, '_blank')
+      try {
+        sessionStorage.setItem('pending_wa_url', waUrl)
+      } catch {
+        // Ignore storage errors in private mode
+      }
+
+      // Try opening WhatsApp immediately (desktop / permissive browsers)
+      window.open(waUrl, '_blank', 'noopener,noreferrer')
 
       toast.success('Booking submitted! Redirecting to WhatsApp for payment...')
+      setPaymentLoading(false)
+      onClose?.()
 
-      // Redirect to confirmation screen showing PENDING APPROVAL
-      window.location.href = `/payment/success?bookingId=${bookingId}&amount=${totalRupees}&date=${bookingData.date}&time=${encodeURIComponent(
-        bookingData.time
-      )}&duration=${encodeURIComponent(
-        bookingData.duration
-      )}&table=${encodeURIComponent(
-        bookingData.table?.name || bookingData.table?.tableNumber
-      )}&pending=true`
+      // Client-side navigation avoids slow full-page reload on mobile
+      router.push(
+        `/payment/success?bookingId=${bookingId}&amount=${totalRupees}&date=${bookingData.date}&time=${encodeURIComponent(
+          bookingData.time
+        )}&duration=${encodeURIComponent(
+          bookingData.duration
+        )}&table=${encodeURIComponent(
+          bookingData.table?.name || bookingData.table?.tableNumber
+        )}&pending=true`
+      )
     } catch (error) {
       console.error('Booking error:', error)
       toast.error(error.message || 'Failed to process booking')

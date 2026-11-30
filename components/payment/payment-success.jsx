@@ -12,10 +12,18 @@ export default function PaymentSuccess() {
   const searchParams = useSearchParams()
   const [bookingDetails, setBookingDetails] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [waUrl, setWaUrl] = useState('')
 
   const isPendingParam = searchParams.get('pending') === 'true'
 
   useEffect(() => {
+    try {
+      const storedWa = sessionStorage.getItem('pending_wa_url')
+      if (storedWa) setWaUrl(storedWa)
+    } catch {
+      // Ignore storage errors
+    }
+
     const bookingId = searchParams.get('bookingId')
     const fallbackData = {
       bookingId,
@@ -25,6 +33,11 @@ export default function PaymentSuccess() {
       time: searchParams.get('time'),
       duration: searchParams.get('duration'),
       table: searchParams.get('table'),
+    }
+
+    if (bookingId) {
+      setBookingDetails(fallbackData)
+      setLoading(false)
     }
 
     async function loadBooking() {
@@ -186,29 +199,49 @@ export default function PaymentSuccess() {
             </div>
 
             {/* Action Buttons */}
-            <div className="flex flex-col sm:flex-row gap-3">
-              <Link
-                href={
-                  bookingDetails?.bookingId
-                    ? `/bookings/${bookingDetails.bookingId}`
-                    : '/bookings'
-                }
-                className="flex-1"
-              >
-                <Button className="w-full bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-semibold h-11">
-                  <LayoutDashboard className="w-4 h-4 mr-2" />
-                  View in My Bookings
-                </Button>
-              </Link>
-              <Link href="/dashboard" className="flex-1">
-                <Button
-                  variant="outline"
-                  className="w-full border-white/20 text-[#F4F1E8] hover:bg-white/10 h-11"
+            <div className="space-y-3">
+              {isPending && (
+                <a
+                  href={
+                    waUrl ||
+                    `https://wa.me/919998640711?text=${encodeURIComponent(
+                      `Hello The Cartel Club! I submitted booking #${bookingDetails?.bookingRef || bookingDetails?.bookingId || ''} for ${bookingDetails?.table || 'Table'} on ${bookingDetails?.date || ''} (${bookingDetails?.time || ''}) for ₹${bookingDetails?.amount || '0'}. Please confirm payment and approve my booking.`
+                    )}`
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="block w-full"
                 >
-                  <Home className="w-4 h-4 mr-2" />
-                  Customer Dashboard
-                </Button>
-              </Link>
+                  <Button className="w-full bg-[#25D366] text-black hover:bg-[#20ba5a] font-bold h-12 text-base shadow-lg">
+                    <MessageSquare className="w-5 h-5 mr-2" />
+                    Open WhatsApp to Pay (₹{bookingDetails?.amount})
+                  </Button>
+                </a>
+              )}
+              <div className="flex flex-col sm:flex-row gap-3">
+                <Link
+                  href={
+                    bookingDetails?.bookingId
+                      ? `/bookings/${bookingDetails.bookingId}`
+                      : '/bookings'
+                  }
+                  className="flex-1"
+                >
+                  <Button className="w-full bg-[#B6F36B] text-[#080A0A] hover:bg-[#B6F36B]/90 font-semibold h-11">
+                    <LayoutDashboard className="w-4 h-4 mr-2" />
+                    View in My Bookings
+                  </Button>
+                </Link>
+                <Link href="/dashboard" className="flex-1">
+                  <Button
+                    variant="outline"
+                    className="w-full border-white/20 text-[#F4F1E8] hover:bg-white/10 h-11"
+                  >
+                    <Home className="w-4 h-4 mr-2" />
+                    Customer Dashboard
+                  </Button>
+                </Link>
+              </div>
             </div>
           </CardContent>
         </Card>
