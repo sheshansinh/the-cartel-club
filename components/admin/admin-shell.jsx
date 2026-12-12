@@ -1,7 +1,8 @@
 "use client"
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useTransition } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
+import { Loader2 } from 'lucide-react'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
 import AdminSidebar from '@/components/admin/admin-sidebar'
 import AdminDashboard from '@/components/admin/admin-dashboard'
@@ -45,6 +46,7 @@ export default function AdminShell({ user, initialSection = 'dashboard' }) {
   })()
 
   const [activeTab, setActiveTab] = useState(sectionFromPath)
+  const [isNavigating, startTransition] = useTransition()
 
   useEffect(() => {
     setActiveTab(sectionFromPath)
@@ -54,12 +56,20 @@ export default function AdminShell({ user, initialSection = 'dashboard' }) {
     setActiveTab(nextTab)
     const targetPath = `/admin/${nextTab}`
     if (pathname !== targetPath) {
-      router.push(targetPath)
+      startTransition(() => {
+        router.push(targetPath)
+      })
     }
   }
 
   return (
-    <div className="flex h-screen overflow-hidden bg-[#080A0A]">
+    <div className="flex h-screen overflow-hidden bg-[#080A0A] relative">
+      {isNavigating && (
+        <div className="fixed top-3 right-4 z-50 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#111615] border border-[#B6F36B]/40 text-xs font-semibold text-[#B6F36B] shadow-lg">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          Loading...
+        </div>
+      )}
       <AdminSidebar activeTab={activeTab} setActiveTab={handleTabChange} />
 
       <main className="flex-1 h-screen overflow-y-auto">

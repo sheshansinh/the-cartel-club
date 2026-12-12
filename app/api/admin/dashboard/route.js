@@ -88,6 +88,9 @@ function to24Hour(t) {
   return `${String(h).padStart(2, '0')}:${min}`
 }
 
+let lastBackfillAt = 0
+let loyaltyProgramEnsured = false
+
 export async function GET() {
   try {
     const session = await getServerSession(authOptions)
@@ -406,11 +409,40 @@ export async function GET() {
       }
     })
 
-    // Ensure Loyalty Program & Milestone Rules exist
-    const loyaltyProgram = await ensureDefaultLoyaltyProgram()
-    const loyaltyRulesRaw = await prisma.rewardRule.findMany({
-      orderBy: [{ sortOrder: 'asc' }, { hoursRequired: 'asc' }],
-    })
+    // Parallelize loyalty, customer profiles, and active staff queries (no N+1 per-customer queries!)
+    const [
+      loyaltyProgram,
+      loyaltyRulesRaw,
+      allProfiles,
+      activeEmployeesRaw,
+    ] = await Promise.all([
+      loyaltyProgramEnsured
+        ? prisma.loyaltyProgram.findFirst({ orderBy: { createdAt: 'asc' } })
+        : ensureDefaultLoyaltyProgram().then((res) => {
+            loyaltyProgramEnsured = true
+            return res
+          }),
+      prisma.rewardRule.findMany({
+        orderBy: [{ sortOrder: 'asc' }, { hoursRequired: 'asc' }],
+      }),
+      prisma.customerProfile.findMany({
+        orderBy: { updatedAt: 'desc' },
+        include: {
+          user: { select: { id: true, name: true, email: true } },
+          _count: { select: { bookings: true, gamingSessions: true } },
+        },
+      }),
+      prisma.employeeProfile.findMany({
+        where: { isActive: true },
+        include: {
+          user: {
+            select: { id: true, name: true, email: true, role: true },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ])
+
     const loyaltyRules = loyaltyRulesRaw.map((r) => ({
       id: r.id,
       name: r.name,
@@ -420,115 +452,80 @@ export async function GET() {
       isActive: Boolean(r.isActive),
     }))
 
-    // Auto-backfill any unlinked Bookings or GamingSessions that have a player name/phone
-    // into User + CustomerProfile (strictly deduplicated by phone number)
-    const [unlinkedBookings, unlinkedSessions] = await Promise.all([
-      prisma.booking.findMany({
-        where: { customerId: null },
-        take: 30,
-        orderBy: { createdAt: 'desc' },
-      }),
-      prisma.gamingSession.findMany({
-        where: { customerId: null },
-        take: 30,
-        orderBy: { startTime: 'desc' },
-      }),
-    ])
+    // Run unlinked booking/session backfill at most once every 5 minutes so dashboard loads stay instant
+    const nowTimestamp = Date.now()
+    if (nowTimestamp - lastBackfillAt > 5 * 60 * 1000) {
+      lastBackfillAt = nowTimestamp
+      const [unlinkedBookings, unlinkedSessions] = await Promise.all([
+        prisma.booking.findMany({
+          where: { customerId: null },
+          take: 10,
+          orderBy: { createdAt: 'desc' },
+        }),
+        prisma.gamingSession.findMany({
+          where: { customerId: null },
+          take: 10,
+          orderBy: { startTime: 'desc' },
+        }),
+      ])
 
-    for (const b of unlinkedBookings) {
-      if (b.phone || b.customerName) {
-        const cid = await resolveOrCreateCustomer({
-          customerName: b.customerName,
-          customerPhone: b.phone,
-          customerEmail: b.email,
-        })
-        if (cid) {
-          await prisma.booking.update({
-            where: { id: b.id },
-            data: { customerId: cid },
+      for (const b of unlinkedBookings) {
+        if (b.phone || b.customerName) {
+          const cid = await resolveOrCreateCustomer({
+            customerName: b.customerName,
+            customerPhone: b.phone,
+            customerEmail: b.email,
           })
-          await syncCustomerStatsAndLoyalty(cid)
+          if (cid) {
+            await prisma.booking.update({
+              where: { id: b.id },
+              data: { customerId: cid },
+            })
+          }
+        }
+      }
+
+      for (const gs of unlinkedSessions) {
+        const pName = extractPlayerName(gs)
+        const pPhone = extractPlayerPhone(gs)
+        if (pPhone || (pName && pName !== 'Walk-in Player' && pName !== 'Player')) {
+          const cid = await resolveOrCreateCustomer({
+            customerName: pName,
+            customerPhone: pPhone,
+          })
+          if (cid) {
+            await prisma.gamingSession.update({
+              where: { id: gs.id },
+              data: { customerId: cid },
+            })
+          }
         }
       }
     }
 
-    for (const gs of unlinkedSessions) {
-      const pName = extractPlayerName(gs)
-      const pPhone = extractPlayerPhone(gs)
-      if (pPhone || (pName && pName !== 'Walk-in Player' && pName !== 'Player')) {
-        const cid = await resolveOrCreateCustomer({
-          customerName: pName,
-          customerPhone: pPhone,
-        })
-        if (cid) {
-          await prisma.gamingSession.update({
-            where: { id: gs.id },
-            data: { customerId: cid },
-          })
-          await syncCustomerStatsAndLoyalty(cid, gs.id)
-        }
-      }
-    }
-
-    // Ensure any client with playing hours has their stats synced & milestone rewards evaluated
-    const allProfiles = await prisma.customerProfile.findMany({
-      orderBy: { updatedAt: 'desc' },
-      include: {
-        user: { select: { id: true, name: true, email: true } },
-        _count: { select: { bookings: true, gamingSessions: true } },
-      },
-    })
-
-    const savedClients = []
-    for (const cp of allProfiles) {
-      const breakdown = await getCustomerHoursBreakdown(cp.id)
-      if (
-        Number(cp.totalPlayingHours || 0) !== breakdown.lifetimeTotalHours ||
-        Number(cp.lifetimeSpending || 0) !== breakdown.lifetimeSpending
-      ) {
-        await prisma.customerProfile.update({
-          where: { id: cp.id },
-          data: {
-            totalPlayingHours: breakdown.lifetimeTotalHours,
-            lifetimeSpending: breakdown.lifetimeSpending,
-          },
-        })
-      }
-      const { profile: refreshed } = await checkAndIssueRewards(cp.id)
-
+    const savedClients = allProfiles.map((cp) => {
       const rawEmail = cp.user?.email || ''
       const isSyntheticEmail =
         rawEmail.endsWith('@thecartelclub.com') ||
         rawEmail.endsWith('@cartelclub.local') ||
         rawEmail.endsWith('@cueclub.com') ||
         rawEmail.endsWith('@cueclub.local')
-      savedClients.push({
+      const totalHrs = Number(cp.totalPlayingHours || 0)
+      return {
         id: cp.id,
         userId: cp.userId,
         name: cp.user?.name || 'Client',
         phone: cp.phone || '',
         email: isSyntheticEmail ? '' : rawEmail,
-        membershipTier: refreshed?.membershipTier || cp.membershipTier || 'BRONZE',
-        // milestoneCycleHours resets to 0 whenever the client claims/redeems their bonus hour
-        milestoneCycleHours: breakdown.milestoneCycleHours,
-        totalPlayingHours: breakdown.milestoneCycleHours,
-        // lifetimeTotalHours never resets and is shown in the Customers Directory
-        lifetimeTotalHours: breakdown.lifetimeTotalHours,
-        rewardBalance: Number(refreshed?.rewardBalance ?? cp.rewardBalance ?? 0),
-        lifetimeSpending: breakdown.lifetimeSpending,
+        membershipTier: cp.membershipTier || 'BRONZE',
+        milestoneCycleHours: totalHrs,
+        totalPlayingHours: totalHrs,
+        lifetimeTotalHours: totalHrs,
+        rewardBalance: Number(cp.rewardBalance ?? 0),
+        lifetimeSpending: Number(cp.lifetimeSpending || 0),
         visitsCount:
           (cp._count?.bookings || 0) + (cp._count?.gamingSessions || 0),
-      })
-    }
-
-    const activeEmployeesRaw = await prisma.employeeProfile.findMany({
-      where: { isActive: true },
-      include: {
-        user: {
-          select: { id: true, name: true, email: true, role: true },
-        },
-      },
-      orderBy: { createdAt: 'asc' },
+      }
     })
     const activeStaff = activeEmployeesRaw.map((e) => ({
       id: e.id,
