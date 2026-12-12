@@ -28,6 +28,10 @@ import {
   parseFrameMetaFromNotes,
   calculateFrameCharge,
   parseSnookerRDFromNotes,
+  parsePauseMetaFromNotes,
+  hasManualPriceLock,
+  getEffectiveElapsedMs,
+  calculateLiveRdCharge,
 } from '@/lib/services/frame-settings'
 import { createAuditLog, getRequestMeta } from '@/lib/services/audit'
 import {
@@ -281,6 +285,8 @@ export async function GET() {
       const rdMeta = parseSnookerRDFromNotes(s.notes)
       const isSnookerRD = Boolean(rdMeta)
       const isSnookerExtra = String(s.notes || '').includes('[SNOOKER_GAME:EXTRA_GAME]')
+      const manualLocked = hasManualPriceLock(s.notes)
+      const pauseMeta = parsePauseMetaFromNotes(s.notes)
       let tableCharge = Number(
         (hasDiscountOrZeroFinal
           ? Number(s.finalAmount || 0)
@@ -289,16 +295,14 @@ export async function GET() {
           : plannedHours * hourlyRate
         ).toFixed(2)
       )
-      if (frameMeta && s.sessionType !== 'COMPLIMENTARY') {
-        const elapsedMs = Math.max(0, Date.now() - new Date(s.startTime).getTime())
+      if (!manualLocked && frameMeta && s.sessionType !== 'COMPLIMENTARY') {
+        const elapsedMs = getEffectiveElapsedMs(s)
         tableCharge = calculateFrameCharge(elapsedMs, frameMeta).totalCharge
-      } else if (isSnookerRD && s.sessionType !== 'COMPLIMENTARY') {
-        const elapsedMs = Math.max(0, Date.now() - new Date(s.startTime).getTime())
-        const rdMins = Math.max(1, Math.ceil(elapsedMs / 60000))
-        tableCharge = Number((rdMins * Number(rdMeta?.ratePerMin ?? 5)).toFixed(2))
+      } else if (!manualLocked && isSnookerRD && s.sessionType !== 'COMPLIMENTARY') {
+        tableCharge = calculateLiveRdCharge(s).totalCharge
       }
 
-      const tableIsPaid = isSnookerRD
+      const tableIsPaid = isSnookerRD && !manualLocked
         ? s.paymentStatus === 'PAID'
         : s.paymentStatus === 'PAID' || tableCharge === 0
       const posOrders = posBySessionId.get(s.id) || []
@@ -352,6 +356,10 @@ export async function GET() {
         frameMeta,
         snookerGameMode: isSnookerRD ? 'RD' : isSnookerExtra ? 'EXTRA_GAME' : 'REGULAR',
         rdRatePerMin: rdMeta ? Number(rdMeta.ratePerMin) : null,
+        pausedAtMs: pauseMeta.pausedAtMs,
+        totalPausedMs: pauseMeta.totalPausedMs,
+        isPriceLocked: manualLocked,
+        isRdCompleted: String(s.notes || '').includes('[RD_COMPLETED]'),
         discountAmount: Number(s.discountAmount || 0),
         discountReason: s.discountReason || null,
         tablePaymentStatus: tableIsPaid ? 'PAID' : 'UNPAID',
@@ -1441,6 +1449,11 @@ export async function POST(request) {
         : Date.now()
       const newExpectedEnd = new Date(startMs + newDuration * 3600000)
 
+      const existingNotes = String(existingSess.notes || '')
+      const updatedNotes = existingNotes.includes('[MANUAL_PRICE]')
+        ? existingNotes
+        : [existingNotes, '[MANUAL_PRICE]'].filter(Boolean).join(' ')
+
       const updatedSess = await prisma.gamingSession.update({
         where: { id: sessionId },
         data: {
@@ -1449,11 +1462,12 @@ export async function POST(request) {
           hourlyRate: newHourlyRate,
           totalCharge: newCharge,
           finalAmount: newCharge,
+          notes: updatedNotes,
           ...(newCharge === 0 ? { paymentStatus: 'PAID' } : {}),
         },
       })
 
-      if (existingSess.customerId) {
+      if (existingSess.customerId && existingSess.status === 'COMPLETED') {
         await syncCustomerStatsAndLoyalty(existingSess.customerId, sessionId)
       }
 
@@ -1481,6 +1495,54 @@ export async function POST(request) {
         staffUserId: session.user.id,
       })
       return NextResponse.json({ session: toggled })
+    }
+
+    // 2C. COMPLETE_RD_GAME (Freeze RD live timer and lock final RD amount for collection)
+    if (action === 'COMPLETE_RD_GAME') {
+      const { sessionId } = body
+      if (!sessionId) {
+        return NextResponse.json({ error: 'sessionId is required' }, { status: 400 })
+      }
+      const existingSess = await prisma.gamingSession.findUnique({
+        where: { id: sessionId },
+      })
+      if (!existingSess) {
+        return NextResponse.json({ error: 'Session not found' }, { status: 404 })
+      }
+
+      const nowMs = Date.now()
+      const rdCalc = calculateLiveRdCharge(existingSess, nowMs)
+      const { totalPausedMs } = parsePauseMetaFromNotes(existingSess.notes)
+      const cleanedNotes = String(existingSess.notes || '')
+        .replace(/\s*\[PAUSED_AT:\d+\]/gi, '')
+        .replace(/\s*\[PAUSED_MS:\d+\]/gi, '')
+        .replace(/\s*\[RD_COMPLETED\]/gi, '')
+        .trim()
+      const nextNotes = [
+        cleanedNotes,
+        totalPausedMs > 0 ? `[PAUSED_MS:${totalPausedMs}]` : '',
+        `[PAUSED_AT:${nowMs}]`,
+        '[RD_COMPLETED]',
+      ]
+        .filter(Boolean)
+        .join(' ')
+
+      const finalRdCharge = hasManualPriceLock(existingSess.notes)
+        ? Number(existingSess.finalAmount ?? existingSess.totalCharge ?? rdCalc.totalCharge)
+        : rdCalc.totalCharge
+
+      const updatedSess = await prisma.gamingSession.update({
+        where: { id: sessionId },
+        data: {
+          status: 'PAUSED',
+          actualDuration: Math.max(0.01, Number((rdCalc.elapsedMs / 3600000).toFixed(2))),
+          totalCharge: finalRdCharge,
+          finalAmount: finalRdCharge,
+          notes: nextNotes,
+        },
+      })
+
+      return NextResponse.json({ session: updatedSess, rdCharge: finalRdCharge })
     }
 
     // 3. ADD_TABLE_POS_ITEM
@@ -1680,8 +1742,12 @@ export async function POST(request) {
         ) {
           const plannedHours = Math.max(0.5, Number(gamingSess.actualDuration || 1))
           const hourlyRate = Number(gamingSess.hourlyRate || gamingSess.table?.hourlyRate || 200)
+          const isRd = Boolean(parseSnookerRDFromNotes(gamingSess.notes))
+          const manualLocked = hasManualPriceLock(gamingSess.notes)
           const tableAmount = Number(
-            (Number(gamingSess.finalAmount) > 0
+            (isRd && !manualLocked && gamingSess.sessionType !== 'COMPLIMENTARY'
+              ? calculateLiveRdCharge(gamingSess, now.getTime()).totalCharge
+              : Number(gamingSess.finalAmount) > 0
               ? Number(gamingSess.finalAmount)
               : plannedHours * hourlyRate
             ).toFixed(2)

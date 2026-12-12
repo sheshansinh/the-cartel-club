@@ -80,8 +80,11 @@ function getCountdownTimer(sess, nowMs) {
 
   const totalSec = Math.max(60, Math.round(Number(sess.durationHours || 1) * 3600))
   const startMs = sess.startTime ? new Date(sess.startTime).getTime() : nowMs
-  const endMs = startMs + totalSec * 1000
-  const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000))
+  const isPaused = sess.status === 'PAUSED'
+  const effectiveNow = isPaused && sess.pausedAtMs ? Number(sess.pausedAtMs) : nowMs
+  const totalPausedMs = Number(sess.totalPausedMs || 0)
+  const endMs = startMs + totalSec * 1000 + totalPausedMs
+  const elapsedSec = Math.max(0, Math.floor((effectiveNow - startMs - totalPausedMs) / 1000))
 
   const isCountUpMode =
     sess.snookerGameMode === 'RD' || sess.snookerGameMode === 'EXTRA_GAME'
@@ -93,7 +96,9 @@ function getCountdownTimer(sess, nowMs) {
     const rdRate = Number(sess.rdRatePerMin ?? 5)
     const liveRdCharge =
       sess.snookerGameMode === 'RD'
-        ? Number((elapsedMinsCeil * rdRate).toFixed(2))
+        ? sess.isPriceLocked
+          ? Number(sess.tableCharge ?? 0)
+          : Number((elapsedMinsCeil * rdRate).toFixed(2))
         : null
 
     return {
@@ -101,6 +106,7 @@ function getCountdownTimer(sess, nowMs) {
       remainingSec: 0,
       totalSec,
       isCountUp: true,
+      isPaused,
       isExpired: false,
       isOvertime: false,
       overtimeSec: 0,
@@ -109,7 +115,13 @@ function getCountdownTimer(sess, nowMs) {
       progressPct: 100,
       liveRdCharge,
       startTimeLabel: formatClockTime(new Date(startMs)),
-      endTimeLabel: sess.snookerGameMode === 'RD' ? `₹${rdRate}/min` : 'Live',
+      endTimeLabel: sess.isRdCompleted
+        ? 'Completed'
+        : isPaused
+        ? 'Paused'
+        : sess.snookerGameMode === 'RD'
+        ? `₹${rdRate}/min`
+        : 'Live',
     }
   }
 
@@ -1229,6 +1241,30 @@ export default function AdminDashboard() {
       toast.success(
         currentStatus === 'PAUSED' ? 'Session resumed' : 'Session paused'
       )
+      await fetchDashboard(true)
+    } catch (err) {
+      toast.error(err.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleCompleteRdGame = async (sessionId) => {
+    if (!sessionId) return
+    try {
+      setSubmitting(true)
+      const res = await fetch('/api/admin/dashboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'COMPLETE_RD_GAME',
+          sessionId,
+        }),
+      })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error || 'Failed to complete RD game')
+
+      toast.success(`RD Game completed! Final table price locked at ₹${json.rdCharge}`)
       await fetchDashboard(true)
     } catch (err) {
       toast.error(err.message)
@@ -3231,24 +3267,41 @@ export default function AdminDashboard() {
                       )
                     })()}
                     <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={submitting}
-                        onClick={() => handleExtendTable(0.5)}
-                        className="h-6 px-2 text-[11px] border-white/20 text-[#F4F1E8]"
-                      >
-                        +30m
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={submitting}
-                        onClick={() => handleExtendTable(1)}
-                        className="h-6 px-2 text-[11px] border-white/20 text-[#F4F1E8]"
-                      >
-                        +1 Hour
-                      </Button>
+                      {activeSession.snookerGameMode !== 'RD' &&
+                        activeSession.snookerGameMode !== 'EXTRA_GAME' && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={submitting}
+                              onClick={() => handleExtendTable(0.5)}
+                              className="h-6 px-2 text-[11px] border-white/20 text-[#F4F1E8]"
+                            >
+                              +30m
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={submitting}
+                              onClick={() => handleExtendTable(1)}
+                              className="h-6 px-2 text-[11px] border-white/20 text-[#F4F1E8]"
+                            >
+                              +1 Hour
+                            </Button>
+                          </>
+                        )}
+                      {activeSession.snookerGameMode === 'RD' &&
+                        !activeSession.isRdCompleted && (
+                          <Button
+                            size="sm"
+                            disabled={submitting}
+                            onClick={() => handleCompleteRdGame(activeSession.id)}
+                            className="h-6 px-2.5 text-[11px] bg-pink-500 hover:bg-pink-600 text-white font-bold"
+                          >
+                            <CheckCircle2 className="w-3 h-3 mr-1" />
+                            Complete Game
+                          </Button>
+                        )}
                       <Button
                         size="sm"
                         variant="outline"
@@ -3258,7 +3311,11 @@ export default function AdminDashboard() {
                             String(activeSession.durationHours || 1)
                           )
                           setEditSessionPrice(
-                            String(activeSession.tableCharge ?? 200)
+                            String(
+                              activeSession.snookerGameMode === 'RD' && !activeSession.isPriceLocked
+                                ? getCountdownTimer(activeSession, nowMs).liveRdCharge ?? activeSession.tableCharge ?? 0
+                                : activeSession.tableCharge ?? 200
+                            )
                           )
                           setEditingActiveSession(!editingActiveSession)
                         }}
@@ -3301,14 +3358,19 @@ export default function AdminDashboard() {
                               const d = e.target.value
                               setEditSessionDuration(d)
                               if (!Number.isNaN(Number(d)) && Number(d) > 0) {
-                                setEditSessionPrice(
-                                  String(
-                                    Math.round(
-                                      Number(d) *
-                                        Number(selectedTable.hourlyRate || 200)
+                                if (activeSession.snookerGameMode === 'RD') {
+                                  const rdRate = Number(activeSession.rdRatePerMin ?? 5)
+                                  setEditSessionPrice(String(Math.round(Number(d) * 60 * rdRate)))
+                                } else {
+                                  setEditSessionPrice(
+                                    String(
+                                      Math.round(
+                                        Number(d) *
+                                          Number(selectedTable.hourlyRate || 200)
+                                      )
                                     )
                                   )
-                                )
+                                }
                               }
                             }}
                             className="h-7 w-20 bg-[#080A0A] border-white/20 text-xs text-[#F4F1E8]"
