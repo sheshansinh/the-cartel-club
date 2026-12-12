@@ -3361,7 +3361,9 @@ export default function AdminDashboard() {
                         className="h-6 px-2 text-[11px] border-[#B6F36B]/40 text-[#B6F36B] hover:bg-[#B6F36B]/15"
                       >
                         <Edit2 className="w-3 h-3 mr-1" />
-                        Edit Duration &amp; Price
+                        {activeSession.snookerGameMode === 'RD'
+                          ? 'Edit Price'
+                          : 'Edit Duration & Price'}
                       </Button>
                       <Button
                         size="sm"
@@ -3384,23 +3386,20 @@ export default function AdminDashboard() {
                         onSubmit={handleUpdateActiveSessionDurationPrice}
                         className="mt-2.5 p-2.5 rounded-lg bg-[#111615] border border-[#B6F36B]/40 flex flex-wrap items-end gap-2"
                       >
-                        <div>
-                          <label className="text-[10px] text-[#929B95] block mb-0.5">
-                            Duration (Hrs)
-                          </label>
-                          <Input
-                            type="number"
-                            step="0.25"
-                            min="0.25"
-                            value={editSessionDuration}
-                            onChange={(e) => {
-                              const d = e.target.value
-                              setEditSessionDuration(d)
-                              if (!Number.isNaN(Number(d)) && Number(d) > 0) {
-                                if (activeSession.snookerGameMode === 'RD') {
-                                  const rdRate = Number(activeSession.rdRatePerMin ?? 5)
-                                  setEditSessionPrice(String(Math.round(Number(d) * 60 * rdRate)))
-                                } else {
+                        {activeSession.snookerGameMode !== 'RD' && (
+                          <div>
+                            <label className="text-[10px] text-[#929B95] block mb-0.5">
+                              Duration (Hrs)
+                            </label>
+                            <Input
+                              type="number"
+                              step="0.25"
+                              min="0.25"
+                              value={editSessionDuration}
+                              onChange={(e) => {
+                                const d = e.target.value
+                                setEditSessionDuration(d)
+                                if (!Number.isNaN(Number(d)) && Number(d) > 0) {
                                   setEditSessionPrice(
                                     String(
                                       Math.round(
@@ -3410,18 +3409,18 @@ export default function AdminDashboard() {
                                     )
                                   )
                                 }
-                              }
-                            }}
-                            className="h-7 w-20 bg-[#080A0A] border-white/20 text-xs text-[#F4F1E8]"
-                          />
-                        </div>
+                              }}
+                              className="h-7 w-20 bg-[#080A0A] border-white/20 text-xs text-[#F4F1E8]"
+                            />
+                          </div>
+                        )}
                         <div>
                           <label className="text-[10px] text-[#929B95] block mb-0.5">
                             Table Price (₹)
                           </label>
                           <Input
                             type="number"
-                            step="10"
+                            step="1"
                             min="0"
                             value={editSessionPrice}
                             onChange={(e) =>
