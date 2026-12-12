@@ -48,7 +48,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { toast } from 'sonner'
-import { getCountdownTimer } from './dashboard/dashboard-utils'
+import { formatClockTime, getCountdownTimer } from './dashboard/dashboard-utils'
 import { LiveStatusPill, LiveHeaderClock } from './dashboard/live-header-clock'
 import { TableCardTimerBox, SessionModalTimerBox } from './dashboard/table-timer-box'
 
