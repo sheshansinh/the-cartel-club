@@ -2653,12 +2653,35 @@ export default function AdminDashboard() {
 
                   <div>
                     <label className="text-xs text-[#929B95] mb-1 flex items-center justify-between">
-                      <span>Duration (Hours)</span>
+                      <span>
+                        {String(selectedTable?.type).toUpperCase() === 'SNOOKER' &&
+                        (walkInSnookerGame === 'RD' || walkInSnookerGame === 'EXTRA_GAME')
+                          ? 'Billing Mode'
+                          : 'Duration (Hours)'}
+                      </span>
                       <span className="text-[10px] text-[#B6F36B]">
-                        Select preset or type custom hrs
+                        {String(selectedTable?.type).toUpperCase() === 'SNOOKER' &&
+                        walkInSnookerGame === 'RD'
+                          ? 'Billed by minutes played'
+                          : String(selectedTable?.type).toUpperCase() === 'SNOOKER' &&
+                            walkInSnookerGame === 'EXTRA_GAME'
+                          ? 'Live timer • custom price'
+                          : 'Select preset or type custom hrs'}
                       </span>
                     </label>
-                    {(() => {
+                    {String(selectedTable?.type).toUpperCase() === 'SNOOKER' &&
+                    (walkInSnookerGame === 'RD' || walkInSnookerGame === 'EXTRA_GAME') ? (
+                      <div className="h-10 rounded-md bg-[#111615] border border-pink-500/40 px-3 flex items-center justify-between text-xs">
+                        <span className="text-pink-300 font-semibold">
+                          {walkInSnookerGame === 'RD'
+                            ? `🎯 Live RD Counter (₹${Number(data?.frameSettings?.rdPricePerMin ?? 5)}/min)`
+                            : '➕ Extra Game Live Timer'}
+                        </span>
+                        <span className="text-[11px] text-[#929B95]">
+                          {walkInSnookerGame === 'RD' ? 'Auto-counted' : `₹${walkInPrice || 0}`}
+                        </span>
+                      </div>
+                    ) : (() => {
                       const tableTiers =
                         Array.isArray(selectedTable.pricingTiers) &&
                         selectedTable.pricingTiers.length > 0
@@ -3079,6 +3102,21 @@ export default function AdminDashboard() {
 
                   return (
                     <>
+                      {String(selectedTable?.type).toUpperCase() === 'SNOOKER' &&
+                      walkInSnookerGame === 'RD' ? (
+                        <div className="p-3 rounded-lg bg-pink-500/10 border border-pink-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="text-pink-200 font-medium">
+                            🎯 RD Live Billing: Charged automatically at{' '}
+                            <strong className="text-pink-300">
+                              ₹{Number(data?.frameSettings?.rdPricePerMin ?? 5)}/min
+                            </strong>{' '}
+                            based on actual time played (configured in Tables → Frame / RD Settings).
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-pink-500/20 text-pink-300 font-bold">
+                            LIVE COUNTER
+                          </span>
+                        </div>
+                      ) : (
                       <div className="p-3 rounded-lg bg-[#111615] border border-white/10 flex flex-wrap items-center justify-between gap-3 text-sm">
                         <div className="flex items-center gap-2">
                           <span className="text-[#929B95]">
@@ -3127,6 +3165,7 @@ export default function AdminDashboard() {
                           )}
                         </div>
                       </div>
+                      )}
 
                       {!dayStatus.isOpen && (
                         <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 flex items-center gap-2">
