@@ -1021,23 +1021,35 @@ export default function AdminDashboard() {
   const handleUpdateActiveSessionDurationPrice = async (e) => {
     if (e) e.preventDefault()
     if (!activeSession) return
+    const isLiveRdRateEdit =
+      activeSession.snookerGameMode === 'RD' && !activeSession.isRdCompleted
     try {
       setSubmitting(true)
       const res = await fetch('/api/admin/dashboard', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'UPDATE_SESSION_DURATION_PRICE',
-          sessionId: activeSession.id,
-          durationHours: Number(editSessionDuration || 1),
-          tablePrice: Number(editSessionPrice || 0),
-        }),
+        body: JSON.stringify(
+          isLiveRdRateEdit
+            ? {
+                action: 'UPDATE_SESSION_DURATION_PRICE',
+                sessionId: activeSession.id,
+                rdRatePerMin: Number(editSessionPrice || 0),
+              }
+            : {
+                action: 'UPDATE_SESSION_DURATION_PRICE',
+                sessionId: activeSession.id,
+                durationHours: Number(editSessionDuration || 1),
+                tablePrice: Number(editSessionPrice || 0),
+              }
+        ),
       })
       const json = await res.json()
       if (!res.ok)
-        throw new Error(json.error || 'Failed to update duration & price')
+        throw new Error(json.error || 'Failed to update session')
       toast.success(
-        `Updated session to ${editSessionDuration}h (₹${editSessionPrice})!`
+        isLiveRdRateEdit
+          ? `Updated RD rate to ₹${editSessionPrice}/min (live total ₹${json.liveCharge ?? editSessionPrice})!`
+          : `Updated session to ${editSessionDuration}h (₹${editSessionPrice})!`
       )
       setEditingActiveSession(false)
       await fetchDashboard(true)
@@ -3351,8 +3363,9 @@ export default function AdminDashboard() {
                           )
                           setEditSessionPrice(
                             String(
-                              activeSession.snookerGameMode === 'RD' && !activeSession.isPriceLocked
-                                ? getCountdownTimer(activeSession, nowMs).liveRdCharge ?? activeSession.tableCharge ?? 0
+                              activeSession.snookerGameMode === 'RD' &&
+                                !activeSession.isRdCompleted
+                                ? activeSession.rdRatePerMin ?? 5
                                 : activeSession.tableCharge ?? 200
                             )
                           )
@@ -3361,7 +3374,10 @@ export default function AdminDashboard() {
                         className="h-6 px-2 text-[11px] border-[#B6F36B]/40 text-[#B6F36B] hover:bg-[#B6F36B]/15"
                       >
                         <Edit2 className="w-3 h-3 mr-1" />
-                        {activeSession.snookerGameMode === 'RD'
+                        {activeSession.snookerGameMode === 'RD' &&
+                        !activeSession.isRdCompleted
+                          ? 'Edit ₹/min'
+                          : activeSession.snookerGameMode === 'RD'
                           ? 'Edit Price'
                           : 'Edit Duration & Price'}
                       </Button>
@@ -3416,7 +3432,10 @@ export default function AdminDashboard() {
                         )}
                         <div>
                           <label className="text-[10px] text-[#929B95] block mb-0.5">
-                            Table Price (₹)
+                            {activeSession.snookerGameMode === 'RD' &&
+                            !activeSession.isRdCompleted
+                              ? 'RD Rate (₹ / min)'
+                              : 'Table Price (₹)'}
                           </label>
                           <Input
                             type="number"

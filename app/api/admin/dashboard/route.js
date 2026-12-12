@@ -1398,9 +1398,9 @@ export async function POST(request) {
       return NextResponse.json({ table: updatedTable })
     }
 
-    // 1C. UPDATE_SESSION_DURATION_PRICE (Modify active session's Duration and/or Table Price)
+    // 1C. UPDATE_SESSION_DURATION_PRICE (Modify active session's Duration and/or Table Price, or RD ₹/min)
     if (action === 'UPDATE_SESSION_DURATION_PRICE') {
-      const { sessionId, durationHours, tablePrice } = body
+      const { sessionId, durationHours, tablePrice, rdRatePerMin } = body
       if (!sessionId) {
         return NextResponse.json(
           { error: 'sessionId is required' },
@@ -1417,6 +1417,45 @@ export async function POST(request) {
           { error: 'Session not found' },
           { status: 404 }
         )
+      }
+
+      const existingRd = parseSnookerRDFromNotes(existingSess.notes)
+      const isRdRateUpdate =
+        Boolean(existingRd) &&
+        rdRatePerMin !== undefined &&
+        rdRatePerMin !== null &&
+        rdRatePerMin !== '' &&
+        !Number.isNaN(Number(rdRatePerMin)) &&
+        Number(rdRatePerMin) >= 0
+
+      if (isRdRateUpdate) {
+        const nextRdRate = Number(Number(rdRatePerMin).toFixed(2))
+        const existingNotes = String(existingSess.notes || '')
+        const replacedNotes = existingNotes.replace(
+          /\[SNOOKER_GAME:RD,rate=[\d.]+\]/i,
+          `[SNOOKER_GAME:RD,rate=${nextRdRate}]`
+        )
+        const updatedNotes = replacedNotes.replace(/\s*\[MANUAL_PRICE\]/gi, '').trim()
+        const liveCalc = calculateLiveRdCharge(
+          { ...existingSess, notes: updatedNotes },
+          Date.now()
+        )
+
+        const updatedSess = await prisma.gamingSession.update({
+          where: { id: sessionId },
+          data: {
+            hourlyRate: Number((nextRdRate * 60).toFixed(2)),
+            totalCharge: liveCalc.totalCharge,
+            finalAmount: liveCalc.totalCharge,
+            notes: updatedNotes,
+          },
+        })
+
+        return NextResponse.json({
+          session: updatedSess,
+          rdRatePerMin: nextRdRate,
+          liveCharge: liveCalc.totalCharge,
+        })
       }
 
       const newDuration = Math.max(
