@@ -83,6 +83,36 @@ function getCountdownTimer(sess, nowMs) {
   const endMs = startMs + totalSec * 1000
   const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000))
 
+  const isCountUpMode =
+    sess.snookerGameMode === 'RD' || sess.snookerGameMode === 'EXTRA_GAME'
+  if (isCountUpMode) {
+    const upMins = Math.floor(elapsedSec / 60)
+    const upSecs = elapsedSec % 60
+    const formatted = `${String(upMins).padStart(2, '0')}:${String(upSecs).padStart(2, '0')}`
+    const elapsedMinsCeil = Math.max(1, Math.ceil(elapsedSec / 60))
+    const rdRate = Number(sess.rdRatePerMin ?? 5)
+    const liveRdCharge =
+      sess.snookerGameMode === 'RD'
+        ? Number((elapsedMinsCeil * rdRate).toFixed(2))
+        : null
+
+    return {
+      formatted,
+      remainingSec: 0,
+      totalSec,
+      isCountUp: true,
+      isExpired: false,
+      isOvertime: false,
+      overtimeSec: 0,
+      overtimeFormatted: '+00:00',
+      isLowTime: false,
+      progressPct: 100,
+      liveRdCharge,
+      startTimeLabel: formatClockTime(new Date(startMs)),
+      endTimeLabel: sess.snookerGameMode === 'RD' ? `₹${rdRate}/min` : 'Live',
+    }
+  }
+
   const isExpired = elapsedSec >= totalSec
   const overtimeSec = isExpired ? elapsedSec - totalSec : 0
   const otMins = Math.floor(overtimeSec / 60)
@@ -1364,12 +1394,12 @@ export default function AdminDashboard() {
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Prominent Live Digital Clock Widget */}
           {mounted && (
-            <div className="hidden sm:flex items-center gap-3 px-3.5 py-1.5 rounded-xl bg-[#080A0A] border border-white/10 shadow-inner">
-              <div className="w-8 h-8 rounded-lg bg-[#B6F36B]/10 border border-[#B6F36B]/20 flex items-center justify-center">
-                <Clock className="w-4 h-4 text-[#B6F36B]" />
+            <div className="hidden sm:flex items-center gap-3.5 px-4 py-2 rounded-xl bg-[#080A0A] border border-white/10 shadow-inner">
+              <div className="w-10 h-10 rounded-lg bg-[#B6F36B]/10 border border-[#B6F36B]/20 flex items-center justify-center shrink-0">
+                <Clock className="w-5 h-5 text-[#B6F36B]" />
               </div>
               <div className="text-right">
-                <div className="font-mono text-base font-bold text-[#F4F1E8] tracking-wider leading-none">
+                <div className="font-mono text-xl sm:text-2xl font-extrabold text-[#F4F1E8] tracking-wider leading-none tabular-nums">
                   {new Date(nowMs).toLocaleTimeString('en-IN', {
                     hour: '2-digit',
                     minute: '2-digit',
@@ -1377,7 +1407,7 @@ export default function AdminDashboard() {
                     hour12: true,
                   })}
                 </div>
-                <div className="text-[10px] font-medium text-[#929B95] mt-0.5">
+                <div className="text-xs font-medium text-[#929B95] mt-1">
                   {new Date(nowMs).toLocaleDateString('en-IN', {
                     weekday: 'short',
                     day: 'numeric',
@@ -1617,16 +1647,16 @@ export default function AdminDashboard() {
                     {isPlaying ? (
                       <div className="mt-3.5 p-3.5 rounded-xl bg-[#080A0A]/90 border border-white/10 space-y-2.5">
                         {/* Player Row */}
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <div className="w-7 h-7 rounded-full bg-[#B6F36B]/20 text-[#B6F36B] flex items-center justify-center font-bold text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div className="w-8 h-8 rounded-full bg-[#B6F36B]/20 text-[#B6F36B] flex items-center justify-center font-bold text-sm shrink-0">
                               {sess.playerName?.[0]?.toUpperCase() || 'P'}
                             </div>
-                            <div>
-                              <p className="text-sm font-bold text-[#F4F1E8]">
+                            <div className="min-w-0 flex-1">
+                              <p className="text-base font-bold text-[#F4F1E8] truncate leading-tight" title={sess.playerName}>
                                 {sess.playerName}
                               </p>
-                              <p className="text-[11px] text-[#929B95]">
+                              <p className="text-[11px] text-[#929B95] truncate">
                                 {sess.isOnlineBooking ? 'Online Booking' : 'Walk-in Customer'}{' '}
                                 &bull; {sess.durationHours}h Booked
                               </p>
@@ -1634,7 +1664,7 @@ export default function AdminDashboard() {
                           </div>
 
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
                               sess.isOnlineBooking
                                 ? 'bg-blue-500/20 text-blue-300'
                                 : 'bg-purple-500/20 text-purple-300'
@@ -1645,31 +1675,50 @@ export default function AdminDashboard() {
                         </div>
 
                         {/* Live Session Countdown Timer (Starts from 59:59 min -> 00:00) */}
-                        <div className="p-2.5 rounded-lg bg-[#111615] border border-white/10 space-y-1.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] text-[#929B95] flex items-center gap-1">
+                        <div className="p-3 rounded-lg bg-[#111615] border border-white/10 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs text-[#929B95] flex items-center gap-1.5">
                               {timer?.isExpired ? (
                                 <>
-                                  <AlertTriangle className="w-3.5 h-3.5 text-red-400 animate-bounce" />
-                                  <strong className="text-red-300">Overtime Elapsed:</strong>
+                                  <AlertTriangle className="w-4 h-4 text-red-400 animate-bounce shrink-0" />
+                                  <strong className="text-red-300">Overtime:</strong>
+                                </>
+                              ) : timer?.isCountUp ? (
+                                <>
+                                  <Clock className="w-4 h-4 text-pink-400 shrink-0" />
+                                  <span className="text-pink-300 font-semibold">
+                                    {sess.snookerGameMode === 'RD' ? 'RD Live:' : 'Extra Live:'}
+                                  </span>
+                                  {timer.liveRdCharge !== null && (
+                                    <span className="px-1.5 py-0.5 rounded bg-pink-500/20 text-pink-300 font-mono font-bold text-[11px]">
+                                      ₹{timer.liveRdCharge}
+                                    </span>
+                                  )}
                                 </>
                               ) : (
                                 <>
-                                  <Clock className="w-3.5 h-3.5 text-[#B6F36B]" />
-                                  Time Remaining:
+                                  <Clock className="w-4 h-4 text-[#B6F36B] shrink-0" />
+                                  Time Left:
                                 </>
                               )}
                             </span>
                             <span
-                              className={`font-mono text-base font-bold tracking-wider ${
+                              className={`font-mono text-2xl sm:text-3xl font-extrabold tracking-wider tabular-nums leading-none ${
                                 timer?.isExpired
-                                  ? 'text-red-400 font-extrabold'
+                                  ? 'text-red-400'
                                   : timer?.isLowTime
                                   ? 'text-amber-400'
                                   : 'text-[#B6F36B]'
                               }`}
                             >
-                              {timer?.isExpired ? timer.overtimeFormatted : `${timer?.formatted} min`}
+                              {timer?.isExpired ? (
+                                timer.overtimeFormatted
+                              ) : (
+                                <>
+                                  {timer?.formatted}
+                                  <span className="text-xs font-semibold ml-1 opacity-80">min</span>
+                                </>
+                              )}
                             </span>
                           </div>
 
@@ -3089,17 +3138,17 @@ export default function AdminDashboard() {
             <div className="space-y-6 pt-2">
               {/* Top Player & Settlement Banner */}
               <div className="p-4 rounded-xl bg-[#080A0A] border border-white/15 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-                <div className="lg:col-span-4 flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl bg-[#B6F36B]/20 border border-[#B6F36B]/40 flex items-center justify-center text-lg font-bold text-[#B6F36B]">
+                <div className="lg:col-span-4 flex items-center gap-3 min-w-0">
+                  <div className="w-12 h-12 rounded-xl bg-[#B6F36B]/20 border border-[#B6F36B]/40 flex items-center justify-center text-lg font-bold text-[#B6F36B] shrink-0">
                     {activeSession.playerName?.[0]?.toUpperCase() || 'P'}
                   </div>
-                  <div className="flex-1">
+                  <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-lg font-bold text-[#F4F1E8]">
+                      <h3 className="text-lg sm:text-xl font-bold text-[#F4F1E8] truncate" title={activeSession.playerName}>
                         {activeSession.playerName}
                       </h3>
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
                           activeSession.isOnlineBooking
                             ? 'bg-blue-500/20 text-blue-300'
                             : 'bg-purple-500/20 text-purple-300'
@@ -3114,14 +3163,18 @@ export default function AdminDashboard() {
                       const modalTimer = getCountdownTimer(activeSession, nowMs)
                       return (
                         <>
-                          <div className="flex items-center gap-2 mt-1 flex-wrap">
+                          <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                             <span className="text-xs text-[#929B95]">
-                              Booked {activeSession.durationHours}h &bull; {modalTimer.isExpired ? 'Overtime:' : 'Left:'}
+                              {modalTimer.isCountUp
+                                ? `${activeSession.snookerGameMode === 'RD' ? 'RD Live' : 'Extra Game'} • Elapsed:`
+                                : `Booked ${activeSession.durationHours}h • ${modalTimer.isExpired ? 'Overtime:' : 'Left:'}`}
                             </span>
                             <span
-                              className={`px-2 py-0.5 rounded font-mono text-xs font-bold ${
+                              className={`px-3 py-1 rounded-md font-mono text-base sm:text-lg font-extrabold tabular-nums ${
                                 modalTimer.isExpired
                                   ? 'bg-red-500 text-white animate-pulse'
+                                  : modalTimer.isCountUp
+                                  ? 'bg-pink-500/20 text-pink-300'
                                   : 'bg-[#B6F36B]/15 text-[#B6F36B]'
                               }`}
                             >
@@ -3129,6 +3182,11 @@ export default function AdminDashboard() {
                                 ? `TIME'S UP! (${modalTimer.overtimeFormatted})`
                                 : `${modalTimer.formatted} min`}
                             </span>
+                            {modalTimer.liveRdCharge !== null && modalTimer.liveRdCharge !== undefined && (
+                              <span className="px-2.5 py-1 rounded-md bg-pink-500/20 border border-pink-500/40 font-mono text-sm font-bold text-pink-300">
+                                ₹{modalTimer.liveRdCharge}
+                              </span>
+                            )}
                           </div>
                           {modalTimer.isExpired && (
                             <div className="mt-2 p-2.5 rounded-lg bg-red-500/20 border border-red-500/40 flex items-center justify-between gap-2 text-xs text-red-200">

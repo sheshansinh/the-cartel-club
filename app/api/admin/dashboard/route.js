@@ -294,11 +294,13 @@ export async function GET() {
         tableCharge = calculateFrameCharge(elapsedMs, frameMeta).totalCharge
       } else if (isSnookerRD && s.sessionType !== 'COMPLIMENTARY') {
         const elapsedMs = Math.max(0, Date.now() - new Date(s.startTime).getTime())
-        const rdMins = Math.max(0, Math.floor(elapsedMs / 60000))
+        const rdMins = Math.max(1, Math.ceil(elapsedMs / 60000))
         tableCharge = Number((rdMins * Number(rdMeta?.ratePerMin ?? 5)).toFixed(2))
       }
 
-      const tableIsPaid = s.paymentStatus === 'PAID' || tableCharge === 0
+      const tableIsPaid = isSnookerRD
+        ? s.paymentStatus === 'PAID'
+        : s.paymentStatus === 'PAID' || tableCharge === 0
       const posOrders = posBySessionId.get(s.id) || []
 
       // Flatten individual line items for easy display on the player's tab
@@ -349,6 +351,7 @@ export async function GET() {
         isFrameMode: Boolean(frameMeta),
         frameMeta,
         snookerGameMode: isSnookerRD ? 'RD' : isSnookerExtra ? 'EXTRA_GAME' : 'REGULAR',
+        rdRatePerMin: rdMeta ? Number(rdMeta.ratePerMin) : null,
         discountAmount: Number(s.discountAmount || 0),
         discountReason: s.discountReason || null,
         tablePaymentStatus: tableIsPaid ? 'PAID' : 'UNPAID',

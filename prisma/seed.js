@@ -176,7 +176,7 @@ async function main() {
   })
   console.log('  ✓ Business owner user  →  owner@cueclub.com / Owner@2024!')
 
-  // ── 9. Demo Super Admin (vijay@gmail.com) ────────────────────────────────
+  // ── 9. Demo Super Admin (c) ────────────────────────────────
   const vijayHash = await bcrypt.hash('vijay@2004', 12)
 
   await prisma.user.upsert({
