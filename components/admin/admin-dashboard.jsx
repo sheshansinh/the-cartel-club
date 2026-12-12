@@ -435,8 +435,14 @@ export default function AdminDashboard() {
     try {
       if (!silent) setLoading(true)
       fetchDayStatus()
-      const res = await fetch('/api/admin/dashboard')
-      const json = await res.json()
+      const res = await fetch('/api/admin/dashboard', { cache: 'no-store' })
+      const rawText = await res.text()
+      let json = {}
+      try {
+        json = rawText ? JSON.parse(rawText) : {}
+      } catch {
+        throw new Error(`Server error (${res.status}) while loading dashboard`)
+      }
       if (!res.ok) throw new Error(json.error || 'Failed to load dashboard')
       setData(json)
       setError(null)
